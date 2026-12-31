@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Click2Whoosh 1.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-11 22:10+0100\n"
+"POT-Creation-Date: 2026-12-31 18:00+0100\n"
 "PO-Revision-Date: 2026-11-05 15:51+0100\n"
 "Last-Translator: Nicola Marmai\n"
 "Language: it\n"
@@ -16,7 +16,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.18.0\n"
+"Generated-By: Babel 2.19.0\n"
 
 msgid "peace"
 msgstr "pace"
@@ -47,6 +47,14 @@ msgstr "Marcia su"
 
 msgid "Shift down"
 msgstr "Marcia giù"
+
+#, python-brace-format
+msgid "Shift up ×{n}"
+msgstr "Marcia su ×{n}"
+
+#, python-brace-format
+msgid "Shift down ×{n}"
+msgstr "Marcia giù ×{n}"
 
 msgid "Steer left"
 msgstr "Sterza a sinistra"
@@ -105,12 +113,12 @@ msgid "Unknown media key in '{spec}'. Available: {available}"
 msgstr "Tasto multimediale sconosciuto in '{spec}'. Disponibili: {available}"
 
 #, python-brace-format
-msgid "Unknown command in '{spec}'. Available: {available}"
-msgstr "Comando sconosciuto in '{spec}'. Disponibili: {available}"
-
-#, python-brace-format
 msgid "Unknown action: '{spec}'"
 msgstr "Azione sconosciuta: '{spec}'"
+
+#, python-brace-format
+msgid "Unknown command in '{spec}'. Available: {available}"
+msgstr "Comando sconosciuto in '{spec}'. Disponibili: {available}"
 
 msgid "connected"
 msgstr "collegato"
@@ -178,6 +186,9 @@ msgstr "Guida introduttiva…"
 msgid "Open Log"
 msgstr "Apri registro"
 
+msgid "Check for Updates…"
+msgstr "Controlla aggiornamenti…"
+
 msgid "Launch at Login"
 msgstr "Avvia con il Mac"
 
@@ -196,6 +207,32 @@ msgid ""
 "Only available in the Click2Whoosh app: launched from Terminal, macOS would not give it the Bluetooth "
 "permission."
 msgstr "Disponibile nell'app Click2Whoosh: quando la lanci da Terminale macOS non le darebbe il permesso Bluetooth."
+
+msgid "Check for Updates"
+msgstr "Controlla aggiornamenti"
+
+msgid "You are running from the source code: check the GitHub repository for the latest version."
+msgstr "Stai usando il codice sorgente: controlla il repository GitHub per l'ultima versione."
+
+msgid "Open download page"
+msgstr "Apri la pagina di download"
+
+msgid "Later"
+msgstr "Più tardi"
+
+msgid "Could not reach GitHub. Check your connection and try again."
+msgstr "Impossibile raggiungere GitHub. Controlla la connessione e riprova."
+
+#, python-brace-format
+msgid "You have the latest version ({version})."
+msgstr "Hai l'ultima versione ({version})."
+
+#, python-brace-format
+msgid "Version {latest} is available (you have {current})."
+msgstr "È disponibile la versione {latest} (hai la {current})."
+
+msgid "Update available"
+msgstr "Aggiornamento disponibile"
 
 msgid "This change takes effect the next time the app starts"
 msgstr "Questa modifica vale dal prossimo avvio del programma"
@@ -281,6 +318,12 @@ msgstr "Accessibilità"
 
 msgid "For the music buttons and, if MyWhoosh is not connected over the network, to press its keys for you."
 msgstr "Per i tasti della musica e, se MyWhoosh non è collegato in rete, per premere i suoi tasti al posto tuo."
+
+msgid "Screen Recording"
+msgstr "Registrazione schermo"
+
+msgid "Only for the screenshot button. Skip it if you don't use that button."
+msgstr "Solo per il tasto screenshot. Saltalo se non usi quel tasto."
 
 msgid "Connect the Click"
 msgstr "Collega il Click"
@@ -430,6 +473,13 @@ msgstr ""
 "aggiungilo con +) e torna qui. Se è già acceso ma la spunta resta grigia, toglilo con − e aggiungilo di "
 "nuovo."
 
+msgid ""
+"Answer “Allow” in the macOS window, then quit and reopen Click2Whoosh: Screen Recording only takes effect "
+"after a restart, so the checkmark stays gray until then."
+msgstr ""
+"Rispondi “Consenti” nella finestra di macOS, poi chiudi e riapri Click2Whoosh: la Registrazione schermo ha "
+"effetto solo dopo un riavvio, quindi fino ad allora la spunta resta grigia."
+
 msgid "Press any button on each Click: it wakes up and connects within a few seconds."
 msgstr "Premi un tasto qualsiasi su ogni Click: si accende e si collega in qualche secondo."
 
@@ -517,6 +567,9 @@ msgstr "Tenuto premuto: {action}"
 msgid "Settings"
 msgstr "Impostazioni"
 
+msgid "Buttons for"
+msgstr "Tasti per"
+
 msgid ""
 "Choose a button on the drawing, or press it on the Click: while this window is in front, the buttons only "
 "select."
@@ -560,13 +613,6 @@ msgstr ""
 "quindi l'app lo riavvia ogni minuto circa: ogni riavvio lo ferma per circa 4 secondi e la sua pila si "
 "consuma più in fretta di quella del destro."
 
-msgid ""
-"If you haven't changed the buttons, they switch by themselves to the suitable ones (with both Clicks: gears"
-" on + and −, steering on the arrows). Connecting the left Click takes effect from the next launch."
-msgstr ""
-"Se non hai cambiato i tasti, passano da soli a quelli adatti (con i due Click: marce su + e −, sterzo sulle"
-" frecce). Il collegamento del sinistro vale dal prossimo avvio."
-
 msgid "Open configuration file"
 msgstr "Apri file di configurazione"
 
@@ -590,8 +636,17 @@ msgstr "Con la pressione lunga, il clic parte quando rilasci."
 msgid "{click} {status}"
 msgstr "{click} {status}"
 
+msgid "in use now"
+msgstr "in uso adesso"
+
+msgid "last used"
+msgstr "ultima usata"
+
 msgid "repeats"
 msgstr "si ripete"
+
+msgid "Both Clicks"
+msgstr "Due Click"
 
 msgid "Click2Whoosh – Settings"
 msgstr "Click2Whoosh – Impostazioni"

@@ -9,18 +9,16 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from actions import (DEFAULT_BUTTONS, DEFAULT_REPEAT_BUTTONS, HELD_ACTIONS, REMOVED_ACTIONS, action_choices,
-                     describe, open_in_editor, repeatable)
+from actions import HELD_ACTIONS, REMOVED_ACTIONS, action_choices, describe, open_in_editor, repeatable
+import setups
 from ble import BUTTON_LABELS, SIDE_BUTTONS, SIDE_LEFT, SIDE_RIGHT
 from config_io import load_raw_toml
 from i18n import _
+from setups import BOTH, RIGHT, TABLES
 from webwindow import WebWindow
 
 log = logging.getLogger("click2whoosh")
 PAGE = "settings.html"
-# The sections of config.toml holding one entry per button; dump_config also writes "general".
-BUTTON_SECTIONS = ("buttons", "long_press", "double_press")
-CONFIG_SECTIONS = ("general", *BUTTON_SECTIONS)
 
 
 # ---------------------------------------------------------------- config.toml
@@ -37,20 +35,25 @@ def toml_value(value) -> str:
 
 def dump_config(raw: dict) -> str:
     lines = ["# Click2Whoosh configuration, written by the Settings window.",
-             "# You can also edit it by hand: the possible actions are described in the README.", ""]
-    for section in CONFIG_SECTIONS:
-        lines.append(f"[{section}]")
-        for key, value in raw.get(section, {}).items():
-            lines.append(f"{key} = {toml_value(value)}")
-        lines.append("")
+             "# You can also edit it by hand: the possible actions are described in the README.", "",
+             "[general]"]
+    lines += [f"{key} = {toml_value(value)}" for key, value in raw.get("general", {}).items()]
+    lines.append("")
+    # One set of buttons for each combination of Clicks; the ones never changed are not written (defaults).
+    # Sets this version does not know (written by a newer one) are kept as they are.
+    for setup, stored in raw.get("setups", {}).items():
+        lines += [f"[setups.{setup}]", f"repeat_buttons = {toml_value(stored['repeat_buttons'])}", ""]
+        for table in TABLES:
+            lines.append(f"[setups.{setup}.{table}]")
+            lines += [f"{key} = {toml_value(value)}" for key, value in stored[table].items()]
+            lines.append("")
     return "\n".join(lines)
 
 
 def apply_button_change(raw: dict, name: str, field: str, value: str) -> None:
-    buttons = raw.setdefault("buttons", {})
-    long_press = raw.setdefault("long_press", {})
-    double_press = raw.setdefault("double_press", {})
-    repeat = raw.setdefault("general", {}).setdefault("repeat_buttons", list(DEFAULT_REPEAT_BUTTONS))
+    """Changes one button of a setup, read with setups.view(): its tables are changed in place."""
+    buttons, long_press, double_press = raw["buttons"], raw["long_press"], raw["double_press"]
+    repeat = raw["general"]["repeat_buttons"]
 
     def set_repeat(on: bool) -> None:
         if on and name not in repeat:
@@ -82,65 +85,79 @@ def apply_button_change(raw: dict, name: str, field: str, value: str) -> None:
                 long_press[name] = value
 
 
-def switch_default_buttons(raw: dict, left: bool) -> bool:
-    """When the left Click is turned on or off: if the buttons are still the defaults of
-    the other mode, they switch to the new ones. If you changed them nothing is touched."""
-    old, new = DEFAULT_BUTTONS[not left], DEFAULT_BUTTONS[left]
-    general = raw.setdefault("general", {})
-    if (raw.get("buttons", {}) != old["buttons"]
-            or set(general.get("repeat_buttons", DEFAULT_REPEAT_BUTTONS)) != set(old["repeat"])):
-        return False
-    raw["buttons"] = dict(new["buttons"])
-    general["repeat_buttons"] = list(new["repeat"])
-    return True
-
-
-def update_default_buttons(path: Path) -> None:
-    """At startup: a configuration never customized but with the other mode's buttons (e.g. created
-    when the left Click was not on by default) switches to the right buttons. Others stay as they are."""
+def update_config(path: Path) -> None:
+    """At startup: a configuration from before the setups is converted, and actions that no longer
+    exist are replaced."""
     raw = load_raw_toml(path)
-    left = raw.get("general", {}).get("use_left_side", True)
-    changed = replace_removed_actions(raw)
-    if switch_default_buttons(raw, left):
+    changed = setups.migrate(raw)
+    if replace_removed_actions(raw):
         changed = True
-        log.info("buttons updated to the defaults for %s", "both Clicks" if left else "the right Click only")
     if changed:
+        log.info("configuration updated")
         path.write_text(dump_config(raw), encoding="utf-8")
 
 
 def replace_removed_actions(raw: dict) -> bool:
     """Actions that no longer exist (the experimental fork ones) become the plain steering."""
     changed = False
-    for section in BUTTON_SECTIONS:
-        table = raw.get(section, {})
-        for name, spec in table.items():
-            if spec in REMOVED_ACTIONS:
-                table[name] = REMOVED_ACTIONS[spec]
-                changed = True
+    for stored in raw.get("setups", {}).values():
+        for table in TABLES:
+            for name, spec in stored.get(table, {}).items():
+                if spec in REMOVED_ACTIONS:
+                    stored[table][name] = REMOVED_ACTIONS[spec]
+                    changed = True
     return changed
 
 
 def button_state(raw: dict, name: str) -> dict:
     single = raw.get("buttons", {}).get(name, "none")
     long_spec = raw.get("long_press", {}).get(name)
-    repeat = name in raw.get("general", {}).get("repeat_buttons", DEFAULT_REPEAT_BUTTONS)
+    repeat = name in raw["general"]["repeat_buttons"]
     if long_spec is None:
         long_spec = "repeat" if repeat and repeatable(single) else "none"
     return {"single": single, "double": raw.get("double_press", {}).get(name, "none"), "long": long_spec,
             "repeatable": repeatable(single), "held": single in HELD_ACTIONS}
 
 
-def button_summary(raw: dict, left: bool = False) -> list[dict]:
-    """What the buttons do, in words, for the welcome window: the right Click and, if used, the left one."""
+def button_side(name: str) -> str:
+    """Which Click a button belongs to: "right" or "left"."""
+    return "left" if name in SIDE_BUTTONS[SIDE_LEFT] else "right"
+
+
+def button_summary(raw: dict, setup: str) -> list[dict]:
+    """What the buttons of a setup do, in words, for the welcome window: the right Click's and, if the
+    setup has it, the left one's."""
+    names: list[str] = [*SIDE_BUTTONS[SIDE_RIGHT], *(SIDE_BUTTONS[SIDE_LEFT] if setup == BOTH else ())]
+    flat = setups.view(raw, setup)
+    extra = {"none": "", "repeat": _("repeats")}
     summary = []
-    for name in SIDE_BUTTONS[SIDE_RIGHT] + (SIDE_BUTTONS[SIDE_LEFT] if left else ()):
-        state = button_state(raw, name)
-        extra = {"none": "", "repeat": _("repeats")}
+    for name in names:
+        state = button_state(flat, name)
         summary.append({"name": name, "label": BUTTON_LABELS[name], "single": describe(state["single"]),
                         "double": extra.get(state["double"], describe(state["double"])),
-                        "long": extra.get(state["long"], describe(state["long"])), "held": state["held"],
-                        "side": "left" if name in SIDE_BUTTONS[SIDE_LEFT] else "right"})
+                        "long": extra.get(state["long"], describe(state["long"])),
+                        "held": state["held"],
+                        "side": button_side(name)})
     return summary
+
+
+def setup_labels() -> dict[str, str]:
+    """The name of each setup, translated, for the choice in the Settings window."""
+    return {RIGHT: _("Right Click"), BOTH: _("Both Clicks")}
+
+
+def mark_welcome_done(path: Path) -> None:
+    """The welcome window was finished: from now on it no longer opens by itself at launch."""
+    raw = load_raw_toml(path)
+    raw.setdefault("general", {})["welcome_done"] = True
+    path.write_text(dump_config(raw), encoding="utf-8")
+
+
+def general_value(key: str, value):
+    """A [general] value as it comes from a page, converted to what config.toml holds."""
+    if key in ("use_left_side", "shift_sound"):
+        return bool(value)  # yes/no checkboxes
+    return int(value)  # milliseconds, percentage
 
 
 # ---------------------------------------------------------------- window
@@ -159,8 +176,8 @@ class SettingsWindow(WebWindow):
         self.current_config = current_config
 
     def show(self) -> None:
-        self.push_state()
         super().show()
+        self.push_state()  # after showing it: nothing is sent to a hidden window, and the file may have changed meanwhile
 
     def on_ready(self) -> None:
         self.push_state()
@@ -193,8 +210,10 @@ class SettingsWindow(WebWindow):
         }
         actions = [{"group": group, "spec": spec, "label": label, "held": spec in HELD_ACTIONS}
                    for group, spec, label in action_choices()]
+        names = setup_labels()
         return {
-            "buttons": {name: button_state(raw, name) for name in BUTTON_LABELS},
+            "setups": {setup: {name: button_state(setups.view(raw, setup), name) for name in BUTTON_LABELS} for setup in names},
+            "setup_names": names,
             "labels": BUTTON_LABELS,
             "actions": actions,
             "general": general,
@@ -209,20 +228,22 @@ class SettingsWindow(WebWindow):
     def on_message(self, kind: str, message: dict) -> None:
         if kind == "open_file":
             open_in_editor(self.config_path)
-        elif kind in ("button", "general"):
+        elif kind == "button":
             raw = self.read_raw()
-            if kind == "button":
-                apply_button_change(raw, str(message["name"]), str(message["field"]), str(message["value"]))
-                changed = set()
-            else:
-                key, value = str(message["key"]), message["value"]
-                # From the page come numbers (milliseconds, percentage) or yes/no checkboxes.
-                value = bool(value) if key in ("use_left_side", "shift_sound") else int(value)
-                raw.setdefault("general", {})[key] = value
-                changed = {key}
-                if key == "use_left_side" and switch_default_buttons(raw, value):
-                    log.info("buttons reset to the defaults for %s", "both Clicks" if value else "the right Click only")
-            self.save(raw, changed)
+            setup = str(message["setup"])
+            flat = setups.view(raw, setup)  # the setup is written whole as soon as one button changes
+            apply_button_change(flat, str(message["name"]), str(message["field"]), str(message["value"]))
+            setups.store(raw, setup, flat)
+            self.save(raw, set())
+        elif kind == "general":
+            self.set_general(str(message["key"]), message["value"])
+
+    def set_general(self, key: str, value) -> None:
+        """Changes one [general] setting, from this window's page or from another window."""
+        raw = self.read_raw()
+        value = general_value(key, value)
+        raw.setdefault("general", {})[key] = value
+        self.save(raw, {key})
 
     def save(self, raw: dict, changed: set) -> None:
         old_text = self.config_path.read_text(encoding="utf-8")

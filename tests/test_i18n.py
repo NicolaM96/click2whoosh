@@ -5,7 +5,6 @@ tests don't depend on packaging/build.sh having run. Needs Babel (requirements-d
 """
 
 import ast
-import io
 import re
 import sys
 import tempfile
@@ -168,8 +167,8 @@ class ItalianAtRunTimeTest(unittest.TestCase):
     def test_status_and_notification_texts(self):
         import app
         self.assertEqual(app.status_text("connected"), "collegato")
-        self.assertEqual(app.click_name("left"), "Click sinistro")
-        self.assertEqual(i18n._("{click} battery at {level}%").format(click=app.click_name("left"), level=15),
+        self.assertEqual(app.device_name("left"), "Click sinistro")
+        self.assertEqual(i18n._("{click} battery at {level}%").format(click=app.device_name("left"), level=15),
                          "Batteria del Click sinistro al 15%")
 
 

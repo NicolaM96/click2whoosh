@@ -6,8 +6,10 @@
 import asyncio
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
@@ -15,9 +17,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import app
+import setups
 import ble
 import i18n
 import obc
+import updates
 from actions import Action
 from ble import ClickEvents, ClickSide, SIDE_LEFT, SIDE_RIGHT, lock_state, pressed_buttons
 
@@ -114,10 +118,11 @@ class DispatcherTest(unittest.TestCase):
     def make(self, **general):
         config = app.Config(app.DEFAULT_CONFIG)
         self.log = []
-        config.buttons = {"plus": FakeAction("key:k", self.log), "z": FakeAction("hold:a", self.log),
-                          "y": FakeAction("media:next", self.log)}
-        config.long_press = {"y": FakeAction("media:playpause", self.log)}
-        config.double_press = {}
+        maps = config.setups[setups.RIGHT]
+        maps.buttons = {"plus": FakeAction("key:k", self.log), "z": FakeAction("hold:a", self.log),
+                        "y": FakeAction("media:next", self.log)}
+        maps.long_press = {"y": FakeAction("media:playpause", self.log)}
+        maps.double_press = {}
         config.long_press_s = 0.1
         config.double_window_s = 0.1
         for key, value in general.items():
@@ -150,7 +155,7 @@ class DispatcherTest(unittest.TestCase):
 
     def test_single_double_and_long_press(self):
         d = self.make()
-        d.config.double_press = {"y": FakeAction("media:previous", self.log)}
+        d.maps.double_press = {"y": FakeAction("media:previous", self.log)}
         d.on_press("y"); d.on_release("y"); time.sleep(0.2)          # single: after the wait
         d.on_press("y"); d.on_release("y"); d.on_press("y"); d.on_release("y"); time.sleep(0.2)  # double
         d.on_press("y"); time.sleep(0.2); d.on_release("y")          # long
@@ -429,16 +434,12 @@ class KeepAwakeTest(unittest.TestCase):
     def test_invalid_config_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
-            for text in ('[buttons]\nplus = "key:ç"', '[buttons]\nplus = "boh"',
+            for text in ('[setups.right.buttons]\nplus = "key:ç"', '[setups.both.buttons]\nplus = "boh"',
                          '[general]\nlong_press_ms = 0', '[general]\ndouble_press_ms = 5000',
                          '[general]\nbattery_warning = 150'):
                 path.write_text(text)
                 with self.assertRaises(ValueError):
                     app.Config(path)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OpenBikeControlTest(unittest.TestCase):
@@ -514,68 +515,141 @@ class SettingsTest(unittest.TestCase):
         from config_io import load_raw_toml
         return load_raw_toml(app.DEFAULT_CONFIG)
 
-    def test_template_matches_default_buttons(self):
-        from actions import DEFAULT_BUTTONS
+    def test_template_only_has_general_settings_the_buttons_come_from_the_code(self):
         raw = self.raw()
-        self.assertEqual(raw["buttons"], DEFAULT_BUTTONS[True]["buttons"])
-        self.assertEqual(raw["general"]["repeat_buttons"], DEFAULT_BUTTONS[True]["repeat"])
+        self.assertNotIn("buttons", raw)
+        self.assertNotIn("setups", raw)
+        self.assertFalse(raw["general"]["use_left_side"])  # only the right Click by default: the left is a conscious choice
+        config = app.Config(app.DEFAULT_CONFIG)
+        right = config.setups[setups.RIGHT]
+        self.assertEqual(right.buttons["plus"].spec, "obc:shift_up")
+        self.assertEqual(right.double_press["y"].spec, "media:next")
+        self.assertEqual(right.repeat, {"plus", "b", "minus"})
 
-    def test_saved_file_is_valid_and_keeps_everything(self):
+    def test_the_welcome_window_reopens_until_it_is_finished(self):
         import settings
+        from config_io import load_raw_toml
+        self.assertFalse(app.Config(app.DEFAULT_CONFIG).welcome_done)  # a fresh installation: the welcome comes up
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text("[general]\nshift_sound = false\n")
+            self.assertTrue(app.Config(path).welcome_done)  # a configuration from before it: already welcomed
+            path.write_text(app.DEFAULT_CONFIG.read_text())
+            settings.mark_welcome_done(path)  # finished, e.g. after the restart macOS asks for Screen Recording
+            self.assertTrue(app.Config(path).welcome_done)
+            self.assertFalse(load_raw_toml(path)["general"]["use_left_side"])  # the rest is kept
+
+    def test_every_setup_has_its_defaults(self):
+        d = setups.DEFAULTS
+        # right Click alone, as before
+        self.assertEqual([d[setups.RIGHT]["buttons"][k] for k in ("plus", "b", "z", "a", "y")],
+                         ["obc:shift_up", "obc:shift_down", "obc:steer_left", "obc:steer_right", "media:playpause"])
+        # both Clicks, as in Zwift
+        self.assertEqual([d[setups.BOTH]["buttons"][k] for k in ("plus", "minus", "nav_up", "nav_down", "b", "z", "a")],
+                         ["obc:shift_up", "obc:shift_down", "media:volup", "media:voldown", "screenshot", "key:u", "key:2"])
+        self.assertEqual(set(setups.DEFAULTS), set(setups.SETUPS))
+
+    def test_the_setup_follows_the_clicks_connected_right_now(self):
+        config = app.Config(app.DEFAULT_CONFIG)
+        dispatcher = app.Dispatcher(config)
+        bridge = app.ClickBridge(dispatcher, config, use_bluetooth=False)
+        dispatcher.setup = bridge.setup
+        connected, gone = ble.STATUS_CONNECTED, ble.STATUS_DISCONNECTED
+        self.assertEqual(bridge.setup(), setups.RIGHT)  # nothing connected yet
+        self.assertEqual(bridge.connected_devices(), (False, False))
+        bridge.on_status("right", connected)
+        self.assertEqual(bridge.setup(), setups.RIGHT)
+        bridge.on_status("left", connected)  # even halfway through the ride
+        self.assertEqual(bridge.setup(), setups.BOTH)
+        self.assertIs(dispatcher.maps, config.setups[setups.BOTH])
+        bridge.on_status("left", ble.STATUS_RESTARTING)  # its restart every minute does not change the buttons
+        self.assertEqual(bridge.setup(), setups.BOTH)
+        bridge.on_status("right", gone)
+        bridge.on_status("left", gone)
+        self.assertEqual(bridge.setup(), setups.BOTH)  # nothing connected: the last one stays
+        bridge.on_status("right", connected)
+        self.assertEqual(bridge.setup(), setups.RIGHT)
+
+    def test_the_first_setup_comes_from_the_clicks_in_use(self):
+        for left, expected in [(False, setups.RIGHT), (True, setups.BOTH)]:
+            config = app.Config(app.DEFAULT_CONFIG)
+            config.use_left_side = left
+            bridge = app.ClickBridge(app.Dispatcher(config), config, use_bluetooth=False)
+            self.assertEqual(bridge.setup(), expected)
+
+    def test_changing_a_button_writes_only_that_setup(self):
+        import settings
+        from config_io import load_raw_toml
         raw = self.raw()
+        flat = setups.view(raw, setups.BOTH)
+        settings.apply_button_change(flat, "a", "single", "key:3")
+        setups.store(raw, setups.BOTH, flat)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             path.write_text(settings.dump_config(raw))
+            self.assertEqual(list(load_raw_toml(path)["setups"]), [setups.BOTH])  # the other stays default
             config = app.Config(path)
-        self.assertEqual(config.buttons["plus"].spec, "obc:shift_up")
-        self.assertEqual(config.double_press["y"].spec, "media:next")
-        self.assertEqual(config.repeat, {"plus", "minus", "nav_up", "nav_down"})
+        self.assertEqual(config.setups[setups.BOTH].buttons["a"].spec, "key:3")
+        self.assertEqual(config.setups[setups.BOTH].buttons["plus"].spec, "obc:shift_up")  # written whole
+        self.assertEqual(config.setups[setups.RIGHT].buttons["a"].spec, "obc:steer_right")
+        self.assertEqual(config.setups[setups.BOTH].double_press["y"].spec, "media:next")
 
-    def test_default_buttons_follow_left_click(self):
+    def test_sets_and_settings_of_a_newer_version_are_kept(self):
         import settings
-        from actions import DEFAULT_BUTTONS
-        raw = self.raw()
-        self.assertTrue(settings.switch_default_buttons(raw, False))
-        self.assertEqual(raw["buttons"], DEFAULT_BUTTONS[False]["buttons"])
-        self.assertEqual(raw["buttons"]["b"], "obc:shift_down")
-        self.assertTrue(settings.switch_default_buttons(raw, True))
-        self.assertEqual(raw["buttons"]["nav_up"], "media:volup")
-        self.assertIn("nav_up", raw["general"]["repeat_buttons"])
-        # buttons changed by hand: not touched
-        settings.apply_button_change(raw, "a", "single", "key:3")
-        self.assertFalse(settings.switch_default_buttons(raw, False))
-        self.assertEqual(raw["buttons"]["a"], "key:3")
-
-    def test_old_untouched_config_is_updated_at_startup(self):
-        import settings
-        from actions import DEFAULT_BUTTONS
-        raw = self.raw()
-        settings.switch_default_buttons(raw, False)  # like a config created with the right Click's buttons only
-        raw["general"]["use_left_side"] = True
+        from config_io import load_raw_toml
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
-            path.write_text(settings.dump_config(raw))
-            settings.update_default_buttons(path)
-            self.assertEqual(app.Config(path).buttons["nav_up"].spec, "media:volup")
-            # customized: not touched
-            raw["buttons"]["y"] = "media:next"
-            path.write_text(settings.dump_config(raw))
-            settings.update_default_buttons(path)
-            self.assertEqual(app.Config(path).buttons["y"].spec, "media:next")
-            self.assertEqual(app.Config(path).buttons["nav_up"].spec, DEFAULT_BUTTONS[False]["buttons"]["nav_up"])
+            path.write_text('[general]\nnew_option = "x"\n\n[setups.new_set]\nrepeat_buttons = ["b"]\n\n[setups.new_set.buttons]\n'
+                            'b = "key:3"\n\n[setups.new_set.long_press]\n\n[setups.new_set.double_press]\n')
+            before = load_raw_toml(path)
+            app.Config(path)  # not an error
+            settings.mark_welcome_done(path)
+            after = load_raw_toml(path)
+        self.assertEqual(after["setups"], before["setups"])
+        self.assertEqual(after["general"], {"new_option": "x", "welcome_done": True})
+
+    def test_a_config_from_before_the_setups_is_migrated(self):
+        import settings
+        from config_io import load_raw_toml
+        old_defaults = {"buttons": dict(setups.DEFAULTS[setups.BOTH]["buttons"]), "long_press": {"y": "media:previous"},
+                        "double_press": {"y": "media:next"},
+                        "general": {"use_left_side": True, "repeat_buttons": list(setups.DEFAULTS[setups.BOTH]["repeat_buttons"])}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            # never customized: the old tables are just dropped (the defaults come from the code)
+            path.write_text(settings.dump_config(old_defaults).replace("[general]", "[general]", 1)
+                            + "\n[buttons]\n" + "".join(f'{k} = "{v}"\n' for k, v in old_defaults["buttons"].items())
+                            + '\n[long_press]\ny = "media:previous"\n\n[double_press]\ny = "media:next"\n')
+            settings.update_config(path)
+            raw = load_raw_toml(path)
+            self.assertNotIn("buttons", raw)
+            self.assertNotIn("setups", raw)
+            self.assertNotIn("repeat_buttons", raw["general"])
+            # customized: they become the setup of the Clicks in use
+            path.write_text("[general]\nuse_left_side = true\nrepeat_buttons = [\"plus\"]\n\n[buttons]\nplus = \"key:3\"\n"
+                            "\n[long_press]\n\n[double_press]\n")
+            settings.update_config(path)
+            raw = load_raw_toml(path)
+            self.assertEqual(list(raw["setups"]), [setups.BOTH])
+            config = app.Config(path)
+        self.assertEqual(config.setups[setups.BOTH].buttons["plus"].spec, "key:3")
+        self.assertEqual(config.setups[setups.BOTH].repeat, {"plus"})
+        self.assertEqual(config.setups[setups.RIGHT].buttons["plus"].spec, "obc:shift_up")
 
     def test_removed_fork_actions_become_plain_steering(self):
         import settings
         raw = self.raw()
-        raw["buttons"]["nav_left"] = "obc:steer_left+left"
-        raw["buttons"]["nav_right"] = "obc:steer_right+right"
+        flat = setups.view(raw, setups.BOTH)
+        flat["buttons"]["nav_left"] = "obc:steer_left+left"
+        flat["buttons"]["nav_right"] = "obc:steer_right+right"
+        setups.store(raw, setups.BOTH, flat)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             path.write_text(settings.dump_config(raw))
-            settings.update_default_buttons(path)
+            settings.update_config(path)
             config = app.Config(path)
-            self.assertEqual(config.buttons["nav_left"].spec, "obc:steer_left")
-            self.assertEqual(config.buttons["nav_right"].spec, "obc:steer_right")
+            self.assertEqual(config.setups[setups.BOTH].buttons["nav_left"].spec, "obc:steer_left")
+            self.assertEqual(config.setups[setups.BOTH].buttons["nav_right"].spec, "obc:steer_right")
 
     def test_volume_repeats(self):
         from actions import repeatable
@@ -584,7 +658,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_button_changes(self):
         import settings
-        raw = self.raw()
+        raw = setups.view(self.raw(), setups.RIGHT)
         self.assertEqual(settings.button_state(raw, "plus")["long"], "repeat")
         settings.apply_button_change(raw, "plus", "long", "media:playpause")
         self.assertNotIn("plus", raw["general"]["repeat_buttons"])
@@ -599,13 +673,183 @@ class SettingsTest(unittest.TestCase):
 
     def test_button_summary_for_welcome_window(self):
         import settings
-        keys = {k["name"]: k for k in settings.button_summary(self.raw())}
+        raw = self.raw()
+        keys = {k["name"]: k for k in settings.button_summary(raw, setups.RIGHT)}
         self.assertEqual(list(keys), ["plus", "y", "z", "a", "b"])
         self.assertEqual((keys["plus"]["single"], keys["plus"]["long"]), ("Shift up", "repeats"))
         self.assertEqual((keys["y"]["double"], keys["y"]["long"]), ("Next track", "Previous track"))
-        self.assertEqual(keys["z"]["single"], "U key (minimal interface)")
+        self.assertEqual(keys["z"]["single"], "Steer left")
         self.assertEqual({k["side"] for k in keys.values()}, {"right"})
-        left = {k["name"]: k for k in settings.button_summary(self.raw(), left=True) if k["side"] == "left"}
-        self.assertEqual(list(left), ["minus", "nav_up", "nav_down", "nav_left", "nav_right"])
-        self.assertTrue(left["nav_left"]["held"])
-        self.assertEqual(left["nav_up"]["long"], "repeats")
+        both = {k["name"]: k for k in settings.button_summary(raw, setups.BOTH) if k["side"] == "left"}
+        self.assertEqual(list(both), ["minus", "nav_up", "nav_down", "nav_left", "nav_right"])
+        self.assertTrue(both["nav_left"]["held"])
+        self.assertEqual(both["minus"]["long"], "repeats")
+
+
+class WakeFallbackTest(unittest.TestCase):
+    """A firmware that refuses the wake sequence, or accepts it and ignores it, must not leave the Click off."""
+
+    class Client:
+        is_connected = True
+
+        class services:
+            get_characteristic = staticmethod(FakeCharacteristic)
+
+        def __init__(self):
+            self.writes = []
+
+        async def write_gatt_char(self, char, data, response):
+            self.writes.append(bytes(data))
+
+    def side(self, wake_results):
+        side = ClickSide(SIDE_RIGHT, ClickEvents(), keepalive="wake", keepalive_interval=300)
+        side.wake_sequence = mock.AsyncMock(side_effect=wake_results)
+        self.now = [1000.0]
+        side.connected_at = side.last_message = self.now[0]
+
+        async def sleep(seconds):
+            self.now[0] += seconds
+
+        self.enterContext(mock.patch.object(ble.asyncio, "sleep", sleep))
+        self.enterContext(mock.patch.object(ble.time, "monotonic", lambda: self.now[0]))
+        return side
+
+    def test_a_refused_sequence_is_tried_again_then_the_click_is_restarted_within_the_minute(self):
+        side, client = self.side([OSError("no"), OSError("no")]), self.Client()
+        asyncio.run(side.keep_awake(client))
+        self.assertEqual(side.wake_sequence.await_count, 2)
+        self.assertEqual(client.writes, [bytes([ble.OPCODE_RESET])])
+        self.assertTrue(side.just_reset)
+        self.assertLess(self.now[0] - side.connected_at, 60)
+        self.assertEqual(side.keepalive, "wake")  # the next connection tries the sequence again
+
+    def test_one_error_is_not_enough_to_restart(self):
+        side, client = self.side([OSError("no"), None, asyncio.CancelledError]), self.Client()
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(side.keep_awake(client))
+        self.assertEqual(client.writes, [])
+
+    def test_a_failed_renewal_waits_for_the_next_one_while_the_click_is_still_kept_on(self):
+        no = OSError("no")
+        side, client = self.side([None, no, no, None, asyncio.CancelledError]), self.Client()
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(side.keep_awake(client))
+        self.assertEqual(client.writes, [])
+
+    def end(self, side, lasted):
+        side.woken, side.connected_at = True, self.now[0] - lasted
+        side.note_connection_end()
+
+    def test_a_click_that_ignores_the_sequence_twice_is_restarted_from_then_on(self):
+        side = self.side([])
+        self.end(side, 60)
+        self.assertEqual(side.keepalive, "wake")
+        self.end(side, 60)
+        self.assertEqual((side.keepalive, side.keepalive_interval), ("reset", ble.RESET_AFTER_S))
+
+    def test_other_disconnections_do_not_count(self):
+        side = self.side([])
+        self.end(side, 60)
+        self.end(side, 400)  # the sequence works after all: the count starts again
+        self.end(side, 60)
+        self.end(side, 5)  # out of range right away
+        side.rest_until = self.now[0] + 70  # switched off by us
+        self.end(side, 60)
+        side.rest_until, side.just_reset = 0.0, True  # restarted by us
+        self.end(side, 60)
+        self.assertEqual(side.keepalive, "wake")
+
+
+class BurstTest(unittest.TestCase):
+    def test_two_bursts_do_not_mix(self):
+        import actions
+        sent, done = [], threading.Event()
+
+        def send(ids, pressed):
+            sent.append((ids[0], pressed))
+            if len(sent) == 8:
+                done.set()
+
+        with mock.patch.object(obc.OBCServer, "connected", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch.object(obc.server, "send", send), \
+                mock.patch.multiple(actions, BURST_PRESS_S=0.01, BURST_GAP_S=0.01):
+            Action("obc:shift_up*2").press()
+            Action("obc:shift_down*2").press()
+            self.assertTrue(done.wait(2))
+        self.assertEqual(sent, [(1, True), (1, False)] * 2 + [(2, True), (2, False)] * 2)
+
+    def test_a_burst_on_the_keyboard_stops_when_mywhoosh_is_no_longer_in_front(self):
+        import actions
+        burst = Action("obc:shift_up*3")
+        with mock.patch.object(obc.OBCServer, "connected", new_callable=mock.PropertyMock, return_value=False), \
+                mock.patch.object(actions, "frontmost_app", side_effect=["MyWhoosh", "Safari"]), \
+                mock.patch.multiple(actions, BURST_PRESS_S=0, BURST_GAP_S=0), \
+                mock.patch.object(actions, "post_key") as post_key:
+            burst._burst()
+        self.assertEqual([c.args for c in post_key.call_args_list], [(40, True), (40, False)])
+
+
+class SettingsWindowTest(unittest.TestCase):
+    def test_reopening_the_window_sends_the_current_settings(self):
+        import settings
+        window = settings.SettingsWindow(app.DEFAULT_CONFIG, dict, lambda changed: None, lambda: None)
+        window.ready, window.window = True, mock.Mock()  # opened before, now closed
+        window.window.isVisible.return_value = False
+        window.window.makeKeyAndOrderFront_ = lambda sender: window.window.isVisible.configure_mock(return_value=True)
+        window.state = lambda: {"current": True}
+        with mock.patch.object(window, "call") as call, mock.patch("webwindow.NSApp"):
+            window.show()
+        call.assert_called_once_with("c2wUpdate", {"current": True})
+
+
+class UpdateCheckTest(unittest.TestCase):
+    def test_is_newer_version(self):
+        self.assertTrue(updates.is_newer_version("1.2.0", "1.1.0"))
+        self.assertTrue(updates.is_newer_version("v1.1.1", "1.1.0"))
+        self.assertTrue(updates.is_newer_version("2.0", "1.9.9"))
+        self.assertTrue(updates.is_newer_version("1.1", "1.0.9"))      # shorter tag, zero-padded
+        self.assertFalse(updates.is_newer_version("1.1.0", "1.1.0"))   # same
+        self.assertFalse(updates.is_newer_version("1.0.0", "1.1.0"))   # older
+        self.assertFalse(updates.is_newer_version("1.1.0", "1.1"))     # equal once padded
+        self.assertFalse(updates.is_newer_version("nightly", "1.1.0"))  # non-numeric: don't nag
+        self.assertFalse(updates.is_newer_version("1.2.0", "unknown"))
+
+
+class GuardedAttemptTest(unittest.TestCase):
+    def attempt(self, run_once):
+        statuses = []
+        events = ClickEvents(on_status=lambda name, status: statuses.append((name, status)))
+        with mock.patch("asyncio.sleep", mock.AsyncMock()) as sleep:
+            result = asyncio.run(ble.guarded_attempt("right", events, run_once))
+        return result, statuses, sleep
+
+    def test_the_result_of_a_good_attempt_goes_through(self):
+        async def connected():
+            return True
+        self.assertEqual(self.attempt(connected)[0], True)
+
+    def test_a_ble_error_is_only_logged(self):
+        async def boom():
+            raise OSError("connection lost")
+        result, statuses, _sleep = self.attempt(boom)
+        self.assertEqual((result, statuses), (False, []))  # the caller just tries again
+
+    def test_a_bluetooth_problem_becomes_a_status_and_a_wait(self):
+        from bleak.exc import BleakBluetoothNotAvailableError, BleakBluetoothNotAvailableReason
+
+        async def off():
+            raise BleakBluetoothNotAvailableError("off", BleakBluetoothNotAvailableReason.POWERED_OFF)
+        result, statuses, sleep = self.attempt(off)
+        self.assertIsNone(result)
+        self.assertEqual(statuses, [("right", ble.STATUS_BLUETOOTH_OFF)])
+        sleep.assert_awaited_once_with(5)
+
+    def test_cancellation_is_not_swallowed(self):
+        async def cancelled():
+            raise asyncio.CancelledError
+        with self.assertRaises(asyncio.CancelledError):
+            self.attempt(cancelled)
+
+
+if __name__ == "__main__":
+    unittest.main()

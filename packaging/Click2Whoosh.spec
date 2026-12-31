@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent / "src"
-VERSION = "1.1"
+VERSION = "1.2"
 # Increasing build number: if other copies are left on the Mac (in the Trash, on a mounted .dmg),
 # macOS treats the most recent one as "the real one" instead of deactivating the one in Applications.
 BUILD = time.strftime("%Y%m%d%H%M")

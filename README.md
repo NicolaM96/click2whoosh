@@ -14,7 +14,7 @@ the Zwift app. A menu bar app written in Python.
 | ![Connect the Click](docs/images/en/connect.png) | ![Buttons](docs/images/en/buttons.png) |
 
 ## Features
-- **Both Clicks** (left and right), kept awake without the Zwift app and switched off when not needed, to save battery. The left Click needs a workaround: unless Zwift has unlocked it, it stops sending buttons about a minute after it starts, so the app restarts it every minute or so. Each restart pauses it for about 4 seconds, and its battery runs down faster than the right one's (you can turn the left Click off in Settings).
+- **Both Clicks** (left and right), kept awake without the Zwift app and switched off when not needed, to save battery. Only the right one is on by default; the left Click is up to you (Settings → Advanced), because it needs a workaround: unless Zwift has unlocked it, it stops sending buttons about a minute after it starts, so the app restarts it every minute or so. Each restart pauses it for about 4 seconds, and its battery runs down faster than the right one's.
 - **Gears and steering sent to MyWhoosh over the network** with [OpenBikeControl](https://github.com/OpenBikeControl/openbikecontrol-protocol): they work even when MyWhoosh is not in front, with a keyboard fallback.
 - **Every button configurable** for click, double click and long press: gears, steering, music, volume, emotes, MyWhoosh's minimal UI, screenshots.
 - **Welcome window** that asks for permissions one at a time and explains buttons and menu; **Settings** with a drawing of the Clicks that lights up as you press them.
@@ -22,19 +22,15 @@ the Zwift app. A menu bar app written in Python.
 
 The interface is in English and Italian, following your Mac's language. More languages are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
-## Default buttons
-| Click | Button | Click | Double click | Long press |
-|---|---|---|---|---|
-| Left | − | shift down | | repeats |
-| Left | ← / → | steer | | steers while held |
-| Left | ↑ / ↓ | volume up / down | | repeats |
-| Right | + | shift up | | repeats |
-| Right | Y | play/pause | next track | previous track |
-| Right | Z | MyWhoosh minimal UI | | |
-| Right | A | "wave" emote | | |
-| Right | B | Mac screenshot | | |
+## Buttons with one or both Clicks
+The buttons depend on which Clicks are connected, and the app picks the right set by itself while you ride. In Settings, **Buttons for** lets you choose either set and change its buttons: each one keeps its own.
 
-With the right Click only: **+** shift up, **B** shift down, **Z/A** steer, **Y** music.
+| Set | When | Defaults |
+|---|---|---|
+| Right Click | only the right Click | **+** shift up, **B** shift down, **Z/A** steer, **Y** music |
+| Both Clicks | both Clicks | as in Zwift: **+/−** shift, **←/→** steer, **↑/↓** volume, **Y** music, **Z** minimal UI, **A** "wave" emote, **B** Mac screenshot |
+
+Only the right Click is used by default: the left one needs a workaround that costs battery, so you turn it on yourself in Settings → Advanced → Also use the left Click. Every button can do one thing with a click, another with a double click and another when held.
 
 **Forks in the road**: MyWhoosh lets you choose Track A/B only with the mouse; neither the Click nor the keyboard can do it (tried).
 

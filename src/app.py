@@ -20,17 +20,19 @@ import time
 import uuid
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Callable
 
 import objc
 import rumps
-from AppKit import NSWorkspace
-from Foundation import NSBundle, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer
+from AppKit import (NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSWorkspace)
+from Foundation import NSAttributedString, NSBundle, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer
 from PyObjCTools import AppHelper
 
 import icons
 import login
 import obc
-from actions import DEFAULT_REPEAT_BUTTONS, Action, describe, frontmost_app, open_in_editor, play_shift_sound, repeatable
+import setups
+from actions import TARGET_APP, Action, describe, frontmost_app, open_in_editor, play_shift_sound, repeatable
 from ble import (BUTTON_LABELS, SIDE_LEFT, SIDE_RIGHT, STATUS_BLUETOOTH_DENIED, STATUS_BLUETOOTH_OFF,
                  STATUS_BLUETOOTH_UNAVAILABLE, STATUS_CONNECTED, STATUS_DISCONNECTED, STATUS_RESTARTING,
                  STATUS_SEARCHING, STATUS_UNUSED, TESTED_FIRMWARE, ClickEvents, ClickSide)
@@ -40,7 +42,6 @@ from i18n import _
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
 CONFIG_PATH = Path.home() / "Library" / "Application Support" / "Click2Whoosh" / "config.toml"
 LOG_PATH = Path.home() / "Library" / "Logs" / "Click2Whoosh" / "click2whoosh.log"
-TARGET_APP = "MyWhoosh"  # it is enough for the app name to contain it ("MyWhoosh Indoor Cycling App")
 # The left Click is restarted as soon as it reports its lock (about 51 s after starting, see ble.lock_state);
 # this is only the fallback if that message does not arrive (e.g. another firmware), so it is later than that.
 LEFT_RESET_S = 60
@@ -77,7 +78,8 @@ def status_text(code: str) -> str:
     }.get(code, code)
 
 
-def click_name(side: str) -> str:
+def device_name(side: str) -> str:
+    """The name of a Click by its status key: "right" or "left"."""
     return _("Left Click") if side == "left" else _("Right Click")
 
 
@@ -135,6 +137,17 @@ def mywhoosh_in_front() -> bool:
     return TARGET_APP.lower() in frontmost_app().lower()
 
 
+class ButtonMaps:
+    """What the buttons do in one setup (see setups.py): a click, a double click, a long press, and
+    which buttons repeat while held."""
+
+    def __init__(self, flat: dict):
+        self.buttons = {name: Action(spec) for name, spec in flat["buttons"].items()}
+        self.long_press = {name: Action(spec) for name, spec in flat["long_press"].items()}
+        self.double_press = {name: Action(spec) for name, spec in flat["double_press"].items()}
+        self.repeat: set[str] = set(flat["general"]["repeat_buttons"])
+
+
 class Config:
     """config.toml: only what makes sense to change (the same things as the Settings window)."""
 
@@ -155,12 +168,10 @@ class Config:
         self.long_press_s: float = values["long_press_ms"] / 1000
         self.double_window_s: float = values["double_press_ms"] / 1000
         self.battery_warning: int = values["battery_warning"]
-        self.use_left_side: bool = general.get("use_left_side", True)
+        self.use_left_side: bool = general.get("use_left_side", False)
         self.shift_sound: bool = general.get("shift_sound", True)
-        self.repeat: set[str] = set(general.get("repeat_buttons", DEFAULT_REPEAT_BUTTONS))
-        self.buttons = {name: Action(spec) for name, spec in raw.get("buttons", {}).items()}
-        self.long_press = {name: Action(spec) for name, spec in raw.get("long_press", {}).items()}
-        self.double_press = {name: Action(spec) for name, spec in raw.get("double_press", {}).items()}
+        self.welcome_done: bool = general.get("welcome_done", True)  # a configuration from before it: already welcomed
+        self.setups = {setup: ButtonMaps(setups.view(raw, setup)) for setup in setups.SETUPS}
 
 
 class Dispatcher:
@@ -180,6 +191,11 @@ class Dispatcher:
         # If True the buttons run no actions (Settings window in front: they are for selecting).
         self.capture = lambda: False
         self.captured: set[str] = set()
+        self.setup: Callable[[], str] = lambda: setups.RIGHT  # the setup in use (ClickBridge.setup)
+
+    @property
+    def maps(self) -> ButtonMaps:
+        return self.config.setups[self.setup()]
 
     def allowed(self, action: Action) -> bool:
         if not action.needs_target_app:
@@ -223,22 +239,24 @@ class Dispatcher:
             # Second click within the time: double click.
             waiting.cancel()
             self.double_fired.add(name)
-            self.tap(f"{name} double", self.config.double_press[name])
+            double = self.maps.double_press.get(name)  # (the setup may have changed since the first click)
+            if double:
+                self.tap(f"{name} double", double)
             return
-        if name in self.config.long_press:
+        if name in self.maps.long_press:
             self.long_fired.discard(name)
             timer = threading.Timer(self.config.long_press_s, self.fire_long, args=(name,))
             self.long_timers[name] = timer
             timer.start()
             return
-        if name in self.config.double_press:
+        if name in self.maps.double_press:
             return  # decided on release
-        if name not in self.config.buttons:
+        if name not in self.maps.buttons:
             self.last_button = _("{button} → nothing").format(button=BUTTON_LABELS.get(name, name))
             return
-        action = self.config.buttons[name]
+        action = self.maps.buttons[name]
         self.run(name, action)
-        if name in self.config.repeat and repeatable(action.spec):
+        if name in self.maps.repeat and repeatable(action.spec):
             stop = threading.Event()
             self.repeats[name] = stop
             threading.Thread(target=self.repeat, args=(name, action, stop), daemon=True).start()
@@ -255,7 +273,9 @@ class Dispatcher:
 
     def fire_long(self, name: str) -> None:
         self.long_fired.add(name)
-        self.tap(f"{name} long", self.config.long_press[name])
+        action = self.maps.long_press.get(name)
+        if action:
+            self.tap(f"{name} long", action)
 
     def on_release(self, name: str) -> None:
         if self.listener:
@@ -272,15 +292,15 @@ class Dispatcher:
         if name in self.double_fired or name in self.long_fired:
             self.double_fired.discard(name)
             self.long_fired.discard(name)
-        elif name in self.config.double_press:
+        elif name in self.maps.double_press:
             # Wait for a possible second click before deciding it was a single click.
-            single = self.config.buttons.get(name)
+            single = self.maps.buttons.get(name)
             timer = threading.Timer(self.config.double_window_s, self.fire_single, args=(name, single))
             self.single_timers[name] = timer
             timer.start()
-        elif timer and name in self.config.buttons:
+        elif timer and name in self.maps.buttons:
             # Short press on a button with a long press: normal action, like a tap.
-            self.tap(name, self.config.buttons[name])
+            self.tap(name, self.maps.buttons[name])
         self.release_active(name)
 
     def fire_single(self, name: str, action: Action | None) -> None:
@@ -307,6 +327,7 @@ class ClickBridge:
         self.status: dict[str, str] = {"right": STATUS_SEARCHING if use_bluetooth else STATUS_UNUSED}
         if config.use_left_side:
             self.status["left"] = STATUS_SEARCHING
+        self.last_setup = setups.setup_for(config.use_left_side)
         self.battery: dict[str, int] = {}
         self.warned: set[str] = set()  # low battery already reported
         self.warned_firmware: set[str] = set()
@@ -332,6 +353,20 @@ class ClickBridge:
             log.info("[%s] %s", side, status)
         self.status[side] = status
 
+    def connected_devices(self) -> tuple[bool, bool]:
+        """Which of the right and the left Click are connected right now."""
+        return self.status.get("right") in CONNECTED_STATES, self.status.get("left") in CONNECTED_STATES
+
+    def setup(self) -> str:
+        """The setup that fits the Clicks connected right now; with none connected, the last one."""
+        right, left = self.connected_devices()
+        if right or left:
+            current = setups.setup_for(left)
+            if current != self.last_setup:
+                log.info("buttons: setup %s", current)
+                self.last_setup = current
+        return self.last_setup
+
     def on_battery(self, side: str, level: int) -> None:
         if self.battery.get(side) != level:
             log.info("[%s] batteria %d%%", side, level)
@@ -339,7 +374,7 @@ class ClickBridge:
         obc.server.set_battery(min(self.battery.values()))
         if level < self.dispatcher.config.battery_warning and side not in self.warned:
             self.warned.add(side)
-            notify("Zwift Click", _("{click} battery at {level}%").format(click=click_name(side), level=level))
+            notify("Zwift Click", _("{click} battery at {level}%").format(click=device_name(side), level=level))
 
     def on_firmware(self, side: str, version: str) -> None:
         if version != TESTED_FIRMWARE and side not in self.warned_firmware:
@@ -347,7 +382,7 @@ class ClickBridge:
             notify(_("Click firmware differs from the tested one"),
                    _("{click}: firmware {version}, tested only with {tested}. If something doesn't work, "
                      "report it on GitHub with the log attached (menu → Open Log).").format(
-                       click=click_name(side), version=version, tested=TESTED_FIRMWARE))
+                       click=device_name(side), version=version, tested=TESTED_FIRMWARE))
 
     def search_often(self) -> bool:
         """Continuous search with MyWhoosh open; otherwise light (the Mac uses less)."""
@@ -422,63 +457,75 @@ class ClickBridge:
                 log.error("OpenBikeControl not started: %s", e)
             self.obc_ready.set()
             await asyncio.to_thread(self.bluetooth_go.wait)
-            await asyncio.gather(*(s.run_forever() for s in self.sides), asyncio.Event().wait())
+            await asyncio.gather(*(side.run_forever() for side in self.sides), asyncio.Event().wait())
 
         asyncio.run(main())
 
 
 class MenuBarApp(rumps.App):
-    def __init__(self, bridge: ClickBridge, dispatcher: Dispatcher, first_run: bool = False):
+    def __init__(self, bridge: ClickBridge, dispatcher: Dispatcher, show_welcome: bool = False):
         # "Quit" is our own item: the rumps one would close without switching the Click off.
         super().__init__("Click2Whoosh", quit_button=None)
         self.bridge = bridge
         self.dispatcher = dispatcher
         self.advertiser = None  # Bonjour announcement for MyWhoosh: see start_advertising()
 
-        from onboarding import OnboardingWindow
-        from settings import SettingsWindow
-        self.settings = SettingsWindow(CONFIG_PATH, self.status, self.config_saved, lambda: self.dispatcher.config)
-        self.onboarding = OnboardingWindow(self.status, self.button_summary, bridge.allow_bluetooth,
-                                           self.start_advertising, lambda: self.advertiser is not None,
-                                           self.settings.show)
-        dispatcher.listener = self.pressed
-        # With one of the two windows in front the Click's buttons only light up.
-        dispatcher.capture = lambda: self.settings.focused or self.onboarding.focused
+        self._create_windows()
         self.watcher = SystemWatcher(bridge, dispatcher, self.republish)
-
-        self.header = rumps.MenuItem(f"Click2Whoosh {app_version()}")
-        self.side_items = {side: rumps.MenuItem("") for side in bridge.status}
-        self.last_item = rumps.MenuItem("")
-        settings_item = rumps.MenuItem(_("Settings…"), callback=lambda sender: self.settings.show(), key=",")
-        guide_item = rumps.MenuItem(_("Getting Started…"), callback=lambda sender: self.onboarding.show())
-        log_item = rumps.MenuItem(_("Open Log"), callback=self.open_log)
-        self.login_item = rumps.MenuItem(_("Launch at Login"), callback=self.toggle_login)
-        self.menu = [
-            self.header, *self.side_items.values(), self.last_item, None,
-            settings_item, guide_item, log_item, None,
-            self.login_item, None,
-            rumps.MenuItem(_("Quit"), callback=self.quit, key="q"),
-        ]
-        set_image(settings_item, icons.symbol("slider.horizontal.3"))
-        set_image(guide_item, icons.symbol("questionmark.circle"))
-        set_image(log_item, icons.symbol("doc.text"))
-        set_image(self.header, icons.logo(14))
-        for item in (self.header, self.last_item):
-            item._menuitem.setEnabled_(False)  # informational rows, not clickable
-        self.login_item.state = login.is_enabled()
+        self._build_menu()
         self.refresh(None)
-        # rumps timers stop while the menu is open: this one runs in all the run loop
-        # modes, so status and battery update even with the menu open.
-        self.ticker = _Ticker.alloc().initWithCallback_(lambda: self.refresh(None))
-        timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self.ticker, "tick:", None, True)
-        NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
-        if first_run:
+        self._start_ticker()
+        if show_welcome:
             # Bluetooth and network start from the window's buttons, so macOS asks for one permission
             # at a time. After the app starts: if the window is created before, WebKit does not load the page.
             AppHelper.callLater(1.0, self.onboarding.show)
         else:
             bridge.allow_bluetooth()
             self.start_advertising()
+
+    def _create_windows(self) -> None:
+        """The Settings and Getting Started windows, and what the Bluetooth side needs to know about them."""
+        from onboarding import OnboardingWindow
+        from settings import SettingsWindow, mark_welcome_done
+        self.settings = SettingsWindow(CONFIG_PATH, self.status, self.config_saved, lambda: self.dispatcher.config)
+        self.onboarding = OnboardingWindow(self.status, self.button_summary, self.bridge.allow_bluetooth,
+                                           self.start_advertising, lambda: self.advertiser is not None,
+                                           self.settings.show, lambda: mark_welcome_done(CONFIG_PATH))
+        self.dispatcher.listener = self.pressed
+        # With one of the two windows in front the Click's buttons only light up.
+        self.dispatcher.capture = lambda: self.settings.focused or self.onboarding.focused
+
+    def _build_menu(self) -> None:
+        self.header = rumps.MenuItem(f"Click2Whoosh {app_version()}")
+        self.side_items = {side: rumps.MenuItem("") for side in self.bridge.status}
+        self.last_item = rumps.MenuItem("")
+        settings_item = rumps.MenuItem(_("Settings…"), callback=lambda sender: self.settings.show(), key=",")
+        guide_item = rumps.MenuItem(_("Getting Started…"), callback=lambda sender: self.onboarding.show())
+        log_item = rumps.MenuItem(_("Open Log"), callback=self.open_log)
+        updates_item = rumps.MenuItem(_("Check for Updates…"), callback=self.check_for_updates)
+        self.login_item = rumps.MenuItem(_("Launch at Login"), callback=self.toggle_login)
+        self.menu = [
+            self.header, *self.side_items.values(), self.last_item, None,
+            settings_item, guide_item, log_item, updates_item, None,
+            self.login_item, None,
+            rumps.MenuItem(_("Quit"), callback=self.quit, key="q"),
+        ]
+        set_image(settings_item, icons.symbol("slider.horizontal.3"))
+        set_image(guide_item, icons.symbol("questionmark.circle"))
+        set_image(log_item, icons.symbol("doc.text"))
+        set_image(updates_item, icons.symbol("arrow.down.circle"))
+        set_image(self.header, icons.logo(14))
+        set_readable_title(self.header, self.header.title)
+        for item in (self.header, self.last_item):
+            item._menuitem.setEnabled_(False)  # informational rows, not clickable
+        self.login_item.state = login.is_enabled()
+
+    def _start_ticker(self) -> None:
+        # rumps timers stop while the menu is open: this one runs in all the run loop
+        # modes, so status and battery update even with the menu open.
+        self.ticker = _Ticker.alloc().initWithCallback_(lambda: self.refresh(None))
+        timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self.ticker, "tick:", None, True)
+        NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
 
     def start_advertising(self) -> None:
         """Announces itself to MyWhoosh. The first time macOS asks for the Local Network permission."""
@@ -496,7 +543,7 @@ class MenuBarApp(rumps.App):
 
     def button_summary(self) -> list[dict]:
         from settings import button_summary
-        return button_summary(self.settings.read_raw(), left="left" in self.bridge.status)
+        return button_summary(self.settings.read_raw(), self.bridge.setup())
 
     def batteries(self) -> dict[str, int]:
         """Battery of each Click, only if connected: disconnected the number would be stale."""
@@ -507,19 +554,25 @@ class MenuBarApp(rumps.App):
         right = self.bridge.status.get("right", "?")
         left = self.bridge.status.get("left")  # None if the left Click is not used
         return {"click": simple_status(right), "click_left": left and simple_status(left),
-                "batteries": self.batteries(), "mywhoosh": obc.server.connected}
+                "batteries": self.batteries(),
+                "setup": self.bridge.setup(), "setup_live": any(self.bridge.connected_devices()),
+                "mywhoosh": obc.server.connected}
 
     def refresh(self, sender) -> None:
         batteries = self.batteries()
         for side, item in self.side_items.items():
             # Connected: battery icon and percentage. Otherwise a gray dot.
             battery = batteries.get(side)
-            item.title = _("{click}: {status}").format(
-                click=click_name(side), status=status_text(simple_status(self.bridge.status.get(side, "?")))) + (
+            title = _("{click}: {status}").format(
+                click=device_name(side), status=status_text(simple_status(self.bridge.status.get(side, "?")))) + (
                 f" · {battery}%" if battery is not None else "")
+            item.title = title
+            set_readable_title(item, title, dimmed=self.bridge.status.get(side) not in CONNECTED_STATES)
             set_image(item, icons.battery(battery) if battery is not None else icons.gray_dot())
 
-        self.last_item.title = _("Last: {button}").format(button=self.dispatcher.last_button)
+        last = _("Last: {button}").format(button=self.dispatcher.last_button)
+        self.last_item.title = last
+        set_readable_title(self.last_item, last)
 
         button = getattr(getattr(self, "_nsapp", None), "nsstatusitem", None)
         if button is not None:
@@ -545,6 +598,39 @@ class MenuBarApp(rumps.App):
 
     def open_log(self, sender) -> None:
         open_in_editor(LOG_PATH)
+
+    def check_for_updates(self, sender) -> None:
+        """Asks GitHub for the latest release without freezing the menu, then shows the answer."""
+        current = current_version()
+        if current is None:  # running from the source: nothing to compare, just point to the releases
+            import updates
+            if rumps.alert(_("Check for Updates"), _("You are running from the source code: check the GitHub "
+                                                     "repository for the latest version."),
+                           ok=_("Open download page"), cancel=_("Later")):
+                subprocess.Popen(["open", updates.LATEST_RELEASE_PAGE])
+            return
+
+        def work() -> None:
+            import updates  # only when asked: the network code is not loaded at launch
+            try:
+                release = updates.latest_release()
+            except (OSError, ValueError) as e:  # no network, rate limit, an answer that is not JSON
+                log.info("update check failed: %s", e)
+                AppHelper.callAfter(rumps.alert, _("Check for Updates"),
+                                    _("Could not reach GitHub. Check your connection and try again."))
+                return
+            AppHelper.callAfter(self.show_update_result, release, current, updates.is_newer_version(release.version, current))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_update_result(self, release, current: str, newer: bool) -> None:
+        """Main thread: tell the user whether a newer release exists, and offer to open it."""
+        if not newer:
+            rumps.alert(_("Check for Updates"), _("You have the latest version ({version}).").format(version=current))
+            return
+        message = _("Version {latest} is available (you have {current}).").format(latest=release.version, current=current)
+        if rumps.alert(_("Update available"), message, ok=_("Open download page"), cancel=_("Later")):
+            subprocess.Popen(["open", release.page])
 
     def config_saved(self, changed: set) -> None:
         """Called by the Settings window after writing config.toml."""
@@ -605,18 +691,37 @@ class _Ticker(NSObject):
         self.callback()
 
 
+def bundle_info() -> dict | None:
+    """The app's Info.plist, or None when running from Terminal (there is no bundle)."""
+    return None if login.app_bundle() is None else NSBundle.mainBundle().infoDictionary()
+
+
 def app_version() -> str:
     """Version and build date (from the app's Info.plist), to tell which copy is installed."""
-    if login.app_bundle() is None:
+    info = bundle_info()
+    if info is None:
         return _("(from Terminal)")
-    info = NSBundle.mainBundle().infoDictionary()
     build = str(info.get("CFBundleVersion", ""))  # YYYYMMDDhhmm, see Click2Whoosh.spec
     date = f" ({build[:4]}-{build[4:6]}-{build[6:8]})" if len(build) == 12 else ""
     return f"{info.get('CFBundleShortVersionString', '?')}{date}"
 
 
+def current_version() -> str | None:
+    """The installed version (e.g. "1.1.0"), or None when running from Terminal."""
+    info = bundle_info()
+    return (str(info.get("CFBundleShortVersionString", "")) or None) if info else None
+
+
 def set_image(item: rumps.MenuItem, image) -> None:
     item._menuitem.setImage_(image)
+
+
+def set_readable_title(item: rumps.MenuItem, title: str, dimmed: bool = False) -> None:
+    """Title of an informational row. macOS grays out disabled rows; an explicit color keeps them readable
+    (the secondary color, still softer, when dimmed)."""
+    color = NSColor.secondaryLabelColor() if dimmed else NSColor.labelColor()
+    item._menuitem.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(
+        title, {NSForegroundColorAttributeName: color, NSFontAttributeName: NSFont.menuFontOfSize_(0)}))
 
 
 def setup_logging() -> None:
@@ -635,24 +740,30 @@ def load_config() -> Config:
         shutil.copy(DEFAULT_CONFIG, CONFIG_PATH)
         log.info("configuration created in %s", CONFIG_PATH)
     try:
-        from settings import update_default_buttons
-        update_default_buttons(CONFIG_PATH)
+        from settings import update_config
+        update_config(CONFIG_PATH)
         return Config(CONFIG_PATH)
     except Exception as e:
         log.error("invalid configuration (%s): using the default", e)
         notify("Click2Whoosh", _("Invalid configuration, using the default one: {error}").format(error=e))
-        return Config(DEFAULT_CONFIG)
+        fallback = Config(DEFAULT_CONFIG)
+        fallback.welcome_done = True  # the welcome window is not for someone with a broken configuration
+        return fallback
 
 
 def main() -> None:
     setup_logging()
     log.info("starting Click2Whoosh")
-    first_run = not CONFIG_PATH.exists()  # opens the welcome window
+    first_run = not CONFIG_PATH.exists()
     config = load_config()
+    # The welcome window opens until it is finished: macOS asks to restart the app after Screen Recording
+    # is allowed, and the window must come back after that restart to go on with the explanation.
+    show_welcome = first_run or not config.welcome_done
     dispatcher = Dispatcher(config)
     bridge = ClickBridge(dispatcher, config)
+    dispatcher.setup = bridge.setup
     bridge.start()
-    MenuBarApp(bridge, dispatcher, first_run).run()
+    MenuBarApp(bridge, dispatcher, show_welcome).run()
 
 
 if __name__ == "__main__":
