@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Click2Whoosh VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-11 22:10+0100\n"
+"POT-Creation-Date: 2026-12-31 18:00+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -45,6 +45,14 @@ msgid "Shift up"
 msgstr ""
 
 msgid "Shift down"
+msgstr ""
+
+#, python-brace-format
+msgid "Shift up ×{n}"
+msgstr ""
+
+#, python-brace-format
+msgid "Shift down ×{n}"
 msgstr ""
 
 msgid "Steer left"
@@ -104,11 +112,11 @@ msgid "Unknown media key in '{spec}'. Available: {available}"
 msgstr ""
 
 #, python-brace-format
-msgid "Unknown command in '{spec}'. Available: {available}"
+msgid "Unknown action: '{spec}'"
 msgstr ""
 
 #, python-brace-format
-msgid "Unknown action: '{spec}'"
+msgid "Unknown command in '{spec}'. Available: {available}"
 msgstr ""
 
 msgid "connected"
@@ -175,6 +183,9 @@ msgstr ""
 msgid "Open Log"
 msgstr ""
 
+msgid "Check for Updates…"
+msgstr ""
+
 msgid "Launch at Login"
 msgstr ""
 
@@ -192,6 +203,32 @@ msgstr ""
 msgid ""
 "Only available in the Click2Whoosh app: launched from Terminal, macOS would not give it the Bluetooth "
 "permission."
+msgstr ""
+
+msgid "Check for Updates"
+msgstr ""
+
+msgid "You are running from the source code: check the GitHub repository for the latest version."
+msgstr ""
+
+msgid "Open download page"
+msgstr ""
+
+msgid "Later"
+msgstr ""
+
+msgid "Could not reach GitHub. Check your connection and try again."
+msgstr ""
+
+#, python-brace-format
+msgid "You have the latest version ({version})."
+msgstr ""
+
+#, python-brace-format
+msgid "Version {latest} is available (you have {current})."
+msgstr ""
+
+msgid "Update available"
 msgstr ""
 
 msgid "This change takes effect the next time the app starts"
@@ -275,6 +312,12 @@ msgid "Accessibility"
 msgstr ""
 
 msgid "For the music buttons and, if MyWhoosh is not connected over the network, to press its keys for you."
+msgstr ""
+
+msgid "Screen Recording"
+msgstr ""
+
+msgid "Only for the screenshot button. Skip it if you don't use that button."
 msgstr ""
 
 msgid "Connect the Click"
@@ -404,6 +447,11 @@ msgid ""
 "+) and come back here. If it is already on but the checkmark stays gray, remove it with − and add it again."
 msgstr ""
 
+msgid ""
+"Answer “Allow” in the macOS window, then quit and reopen Click2Whoosh: Screen Recording only takes effect "
+"after a restart, so the checkmark stays gray until then."
+msgstr ""
+
 msgid "Press any button on each Click: it wakes up and connects within a few seconds."
 msgstr ""
 
@@ -489,6 +537,9 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
+msgid "Buttons for"
+msgstr ""
+
 msgid ""
 "Choose a button on the drawing, or press it on the Click: while this window is in front, the buttons only "
 "select."
@@ -527,11 +578,6 @@ msgid ""
 "faster than the right one's."
 msgstr ""
 
-msgid ""
-"If you haven't changed the buttons, they switch by themselves to the suitable ones (with both Clicks: gears"
-" on + and −, steering on the arrows). Connecting the left Click takes effect from the next launch."
-msgstr ""
-
 msgid "Open configuration file"
 msgstr ""
 
@@ -555,7 +601,16 @@ msgstr ""
 msgid "{click} {status}"
 msgstr ""
 
+msgid "in use now"
+msgstr ""
+
+msgid "last used"
+msgstr ""
+
 msgid "repeats"
+msgstr ""
+
+msgid "Both Clicks"
 msgstr ""
 
 msgid "Click2Whoosh – Settings"

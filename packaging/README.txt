@@ -36,7 +36,7 @@ IF SOMETHING IS WRONG
 - Log of what happens: bicycle menu → Open Log.
 - The left Click pauses for about 4 seconds every minute or so, and its battery runs down faster than
   the right one's: unless Zwift has unlocked it, it stops sending buttons a minute after it starts, so
-  the app restarts it. You can turn it off in Settings → Advanced → Also use the left Click.
+  the app restarts it. It is off by default: you can turn it on in Settings → Advanced → Also use the left Click.
 - Do not update the Click's firmware: it could change the protocol.
 
 The app speaks English or Italian, following the language of your Mac.

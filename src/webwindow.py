@@ -14,8 +14,11 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
 
 import objc
-from AppKit import (NSApp, NSBackingStoreBuffered, NSWindow, NSWindowStyleMaskClosable,
-                    NSWindowStyleMaskMiniaturizable, NSWindowStyleMaskTitled, NSWindowWillCloseNotification)
+from AppKit import (NSApp, NSBackingStoreBuffered, NSScreen, NSViewHeightSizable, NSViewWidthSizable,
+                    NSVisualEffectBlendingModeBehindWindow, NSVisualEffectMaterialUnderWindowBackground,
+                    NSVisualEffectStateFollowsWindowActiveState, NSVisualEffectView, NSWindow,
+                    NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable, NSWindowStyleMaskTitled,
+                    NSWindowWillCloseNotification)
 from Foundation import NSMakeRect, NSNotificationCenter, NSObject
 from PyObjCTools import AppHelper
 from WebKit import WKWebView, WKWebViewConfiguration
@@ -26,12 +29,14 @@ WKScriptMessageHandler = objc.protocolNamed("WKScriptMessageHandler")
 HTML_DIR = Path(__file__).parent
 
 
-def page_html(name: str) -> str:
-    """The page in the current language, with the shared parts included: self-contained, not depending on paths on disk."""
+def page_html(name: str, **context) -> str:
+    """The page in the current language, with the shared parts included: self-contained, not depending
+    on paths on disk. The context is what the template may test (translucent is
+    passed only by WebWindow, since a browser cannot show the macOS material behind the page)."""
     env = Environment(loader=FileSystemLoader(HTML_DIR), extensions=["jinja2.ext.i18n"],
                       autoescape=False, keep_trailing_newline=True)
     env.install_gettext_callables(i18n.gettext_, i18n.ngettext, newstyle=False)
-    return env.get_template(name).render(lang=i18n.language)
+    return env.get_template(name).render(lang=i18n.language, **context)
 
 
 class _MessageHandler(NSObject, protocols=[WKScriptMessageHandler]):
@@ -60,10 +65,11 @@ class _WindowObserver(NSObject):
 class WebWindow:
     """Must be created and used on the main thread; call() can be called from any thread."""
 
-    def __init__(self, title: str, page: str, width: float):
+    def __init__(self, title: str, page: str, width: float, **context):
         self.title = title
         self.page = page
         self.width = width
+        self.context = context  # passed to the page template
         self.window = None
         self.webview = None
         self.handler = None
@@ -111,19 +117,32 @@ class WebWindow:
         config.userContentController().addScriptMessageHandler_name_(self.handler, "c2w")
         self.webview = WKWebView.alloc().initWithFrame_configuration_(self.window.contentView().bounds(), config)
         self.webview.setValue_forKey_(False, "drawsBackground")  # no white flash in dark mode
-        self.window.setContentView_(self.webview)
-        self.webview.loadHTMLString_baseURL_(page_html(self.page), None)
+        # The window material shows through the transparent page; the web view fills the effect view
+        # (and so the window) through autoresizing, which keeps fit_height working.
+        effect = NSVisualEffectView.alloc().initWithFrame_(self.window.contentView().bounds())
+        effect.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+        effect.setMaterial_(NSVisualEffectMaterialUnderWindowBackground)
+        effect.setState_(NSVisualEffectStateFollowsWindowActiveState)
+        effect.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        self.webview.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        effect.addSubview_(self.webview)
+        self.window.setContentView_(effect)
+        self.webview.loadHTMLString_baseURL_(page_html(self.page, translucent=True, **self.context), None)
 
     def fit_height(self, height: float) -> None:
-        """Fits the window height to the page, keeping the top edge fixed."""
+        """Fits the window height to the page, keeping the top edge fixed but never past the
+        screen's usable area (menu bar, Dock): a page taller than that scrolls."""
         frame = self.window.frame()
         content = self.window.contentRectForFrameRect_(frame)
-        new_height = max(300.0, min(height, 900.0))
+        usable = (self.window.screen() or NSScreen.mainScreen()).visibleFrame()
+        title_bar = frame.size.height - content.size.height
+        new_height = max(300.0, min(height, usable.size.height - title_bar))
         delta = new_height - content.size.height
         if abs(delta) < 1:
             return
         frame.origin.y -= delta
         frame.size.height += delta
+        frame.origin.y = max(frame.origin.y, usable.origin.y)  # grown below the Dock: move it up
         self.window.setFrame_display_animate_(frame, True, self.visible)
 
     def _eval(self, script: str) -> None:

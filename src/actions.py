@@ -3,6 +3,7 @@
 Formats accepted in config.toml:
     "obc:shift_up"     OpenBikeControl command sent to MyWhoosh over the network (see obc.BUTTONS);
                        gears and steering fall back to the keyboard if MyWhoosh is not connected
+    "obc:shift_up*4"   the same command 4 times in a row (a big jump, like changing chainring); 2 to 5
     "key:k"            presses and releases a key right away (shift, emote)
     "hold:a"           holds the key down for as long as the button is held (steering)
     "media:playpause"  media keys: playpause, next, previous, volup, voldown
@@ -16,8 +17,12 @@ OpenBikeControl commands always fire.
 
 import datetime
 import logging
+import queue
 import subprocess
+import threading
+import time
 from pathlib import Path
+from typing import Callable
 
 import Quartz
 from AppKit import NSEvent, NSSound, NSWorkspace
@@ -28,6 +33,7 @@ import obc
 from i18n import _
 
 log = logging.getLogger("click2whoosh")
+TARGET_APP = "MyWhoosh"  # it is enough for the app name to contain it ("MyWhoosh Indoor Cycling App")
 
 # If MyWhoosh is not connected over OpenBikeControl, these commands use the keyboard.
 OBC_KEYBOARD_FALLBACK = {"shift_up": "key:k", "shift_down": "key:i", "steer_left": "hold:a", "steer_right": "hold:d"}
@@ -63,6 +69,8 @@ def action_choices() -> list[tuple[str, str, str]]:
     return [
         (my_whoosh, "obc:shift_up", _("Shift up")),
         (my_whoosh, "obc:shift_down", _("Shift down")),
+        *((my_whoosh, f"obc:shift_up*{n}", _("Shift up ×{n}").format(n=n)) for n in BURST_STEPS),
+        *((my_whoosh, f"obc:shift_down*{n}", _("Shift down ×{n}").format(n=n)) for n in BURST_STEPS),
         (my_whoosh, "obc:steer_left", _("Steer left")),
         (my_whoosh, "obc:steer_right", _("Steer right")),
         (music, "media:playpause", _("Play/pause")),
@@ -75,33 +83,21 @@ def action_choices() -> list[tuple[str, str, str]]:
         *((_("Keyboard"), f"key:{n}", _("Emote {n}: {name}").format(n=n, name=name))
           for n, name in enumerate(emote_names(), start=1)),
     ]
+# "obc:shift_up*4": a burst of the same shift, to simulate a change of chainring.
+BURST_STEPS = range(2, 6)
+BURST_PRESS_S = 0.05  # how long each shift of the burst is held
+BURST_GAP_S = 0.15    # between the shifts of a burst
 # Actions that stay active while the button is held: no double click or long press.
 HELD_ACTIONS = {"obc:steer_left", "obc:steer_right"}
 # Removed actions (MyWhoosh lets you choose at forks only with the mouse) and what replaces them.
 REMOVED_ACTIONS = {"obc:steer_left+left": "obc:steer_left", "obc:steer_right+right": "obc:steer_right"}
-# Default buttons, depending on the Clicks in use (key: whether the left one is used too).
-# With the right Click only it does everything; with both, as in Zwift: − and + shift, arrows steer.
-# "repeat": buttons that repeat the click while held (e.g. several shifts in a row).
-DEFAULT_BUTTONS = {
-    False: {"buttons": {"plus": "obc:shift_up", "b": "obc:shift_down", "z": "obc:steer_left",
-                        "a": "obc:steer_right", "y": "media:playpause", "minus": "obc:shift_down",
-                        "nav_up": "obc:shift_up", "nav_down": "obc:shift_down",
-                        "nav_left": "obc:steer_left", "nav_right": "obc:steer_right"},
-            "repeat": ["plus", "b", "minus"]},
-    True: {"buttons": {"plus": "obc:shift_up", "minus": "obc:shift_down",
-                       "nav_left": "obc:steer_left", "nav_right": "obc:steer_right",
-                       "nav_up": "media:volup", "nav_down": "media:voldown",
-                       "y": "media:playpause", "z": "key:u", "a": "key:2", "b": "screenshot"},
-           "repeat": ["plus", "minus", "nav_up", "nav_down"]},
-}
-DEFAULT_REPEAT_BUTTONS = DEFAULT_BUTTONS[True]["repeat"]
 
 
 def repeatable(spec: str) -> bool:
     """Whether it makes sense to repeat the action while the button is held."""
     if spec in ("media:volup", "media:voldown"):
         return True
-    return spec.startswith(("obc:", "key:")) and spec not in HELD_ACTIONS
+    return spec.startswith(("obc:", "key:")) and spec not in HELD_ACTIONS and "*" not in spec
 
 
 # action_choices() rebuilds translated labels (several gettext lookups); describe() is called on every
@@ -176,6 +172,31 @@ def open_in_editor(path: Path) -> None:
     subprocess.Popen(["open", "-t", str(path)])
 
 
+_bursts: queue.SimpleQueue = queue.SimpleQueue()
+_bursts_lock = threading.Lock()
+_bursts_thread: threading.Thread | None = None
+
+
+def run_in_turn(burst: Callable[[], None]) -> None:
+    """Runs a burst of shifts on their own thread, after the ones already waiting: two bursts at the
+    same time would mix their presses and releases, and some shifts would be lost."""
+    global _bursts_thread
+    _bursts.put(burst)
+    with _bursts_lock:
+        if _bursts_thread is None:
+            _bursts_thread = threading.Thread(target=_run_bursts, daemon=True)
+            _bursts_thread.start()
+
+
+def _run_bursts() -> None:
+    while True:
+        burst = _bursts.get()
+        try:
+            burst()
+        except Exception:  # the thread must survive for the next bursts
+            log.exception("burst of shifts failed")
+
+
 class Action:
     """An action read from config.toml."""
 
@@ -188,6 +209,10 @@ class Action:
         if kind == "media" and arg not in MEDIA_KEYS:
             raise ValueError(_("Unknown media key in '{spec}'. Available: {available}").format(
                 spec=spec, available=", ".join(MEDIA_KEYS)))
+        arg, _star, times = arg.partition("*") if kind == "obc" else (arg, "", "")
+        self.times = int(times) if times.isdigit() else 1
+        if times and self.times not in BURST_STEPS:
+            raise ValueError(_("Unknown action: '{spec}'").format(spec=spec))
         commands = arg.split("+") if kind == "obc" else []
         for command in commands:
             if command not in obc.BUTTONS:
@@ -200,6 +225,7 @@ class Action:
         first = commands[0] if commands else None
         self.fallback = Action(OBC_KEYBOARD_FALLBACK[first]) if first in OBC_KEYBOARD_FALLBACK else None
         self.via_fallback = False
+        self.step = Action(f"obc:{arg}") if self.times > 1 else None  # one shift of a burst
 
     @property
     def needs_target_app(self) -> bool:
@@ -219,10 +245,12 @@ class Action:
     @property
     def stays_pressed(self) -> bool:
         """Must be released when the button is released."""
-        return self.kind in ("hold", "obc")
+        return self.kind in ("hold", "obc") and self.times == 1
 
     def press(self) -> None:
-        if self.kind == "obc":
+        if self.step is not None:
+            run_in_turn(self._burst)
+        elif self.kind == "obc":
             self.via_fallback = not obc.server.connected and self.fallback is not None
             if self.via_fallback:
                 self.fallback.press()
@@ -238,7 +266,21 @@ class Action:
         elif self.kind == "screenshot":
             take_screenshot()
 
+    def _burst(self) -> None:
+        """The same shift several times, one after the other (on the bursts' thread: it waits between them)."""
+        for _i in range(self.times):
+            # Checked at every shift: MyWhoosh may have gone behind another window since the button was pressed.
+            if self.step.needs_target_app and TARGET_APP.lower() not in frontmost_app().lower():
+                log.info("%s stopped: %s is no longer in front", self, TARGET_APP)
+                return
+            self.step.press()
+            time.sleep(BURST_PRESS_S)
+            self.step.release()
+            time.sleep(BURST_GAP_S)
+
     def release(self) -> None:
+        if self.step is not None:
+            return  # the burst releases each shift by itself
         if self.kind == "obc":
             if self.via_fallback:
                 self.fallback.release()

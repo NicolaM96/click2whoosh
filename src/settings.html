@@ -7,29 +7,38 @@
 {% include "common.html" %}
 <style>
 body { padding: 20px 22px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; }
-.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.chip.ok { color: var(--ok); background: var(--ok-bg); }
-.chip.off { color: var(--off); background: var(--off-bg); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.setup-row { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.setup-row label { color: var(--muted); }
+.setup-row select { width: auto; min-width: 180px; }
+.setup-row .inuse { color: var(--muted); font-size: 12px; }
+.setup-row .inuse::before { content: "● "; color: var(--ok); }
+/* status pills: neutral, with a colored dot */
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 9px; border-radius: 999px; font-size: 12px;
+  background: var(--card); box-shadow: var(--card-shadow); color: var(--text); }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; }
+.chip.ok::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg); }
+.chip.off::before { background: var(--off); }
+.chip .battery { color: var(--muted); }
 .layout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: stretch; }
-.card.click { display: flex; flex-direction: column; justify-content: center; }
+.card.click { display: flex; flex-direction: column; justify-content: center; gap: 14px; }
 svg .btn { cursor: pointer; }
-svg .btn:hover circle, svg .btn:hover rect { stroke: var(--accent); }
-svg .btn.selected circle, svg .btn.selected rect { stroke: var(--accent); stroke-width: 3; fill: var(--accent-bg); }
-svg .btn.color.selected circle { stroke: var(--accent); stroke-width: 3.5; }
-h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
-.sub { color: var(--muted); margin: 0 0 14px; }
+svg .btn:not(.selected):not(.pressed):hover circle, svg .btn:not(.selected):not(.pressed):hover rect, svg .btn:not(.selected):not(.pressed):hover path { stroke: var(--accent); }
+h2 { margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 10px; }
 .row { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 10px; }
 .row label { color: var(--muted); }
-select, input[type=number] { font: inherit; width: 100%; padding: 4px 6px; }
+/* key panel: grouped rows like System Settings */
+.row:has(> select) { margin: 0; padding: 8px 0; border-bottom: .5px solid var(--line); grid-template-columns: 120px minmax(0, 1fr); }
+.row:has(> select) label { color: var(--text); }
+#long-row { border-bottom: 0; }
+select { width: 100%; }
 input[type=number] { width: 90px; }
 .adv input[type=checkbox] { justify-self: start; margin-left: 2px; }
-/* always one line: the height of the boxes must not change with the hint text */
-.hint { color: var(--muted); font-size: 12px; height: 18px; margin-top: 4px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card.advanced { margin-top: 18px; padding: 12px 16px; }
-summary { cursor: pointer; color: var(--muted); font-weight: 500; }
+/* always two lines tall: the height of the boxes must not change with the hint text */
+.hint { color: var(--muted); font-size: 12px; height: 36px; margin-top: 8px; overflow: hidden; }
+.card.advanced { margin-top: 18px; padding: 12px 18px; }
+summary { cursor: pointer; font-weight: 500; }
 .adv { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 10px 16px;
   align-items: center; margin-top: 12px; }
 .adv .note { grid-column: 1 / -1; color: var(--muted); font-size: 12px; margin-top: -4px; }
@@ -41,6 +50,9 @@ summary { cursor: pointer; color: var(--muted); font-weight: 500; }
 </head>
 <body>
 <div class="chips" id="chips"></div>
+<div class="setup-row">
+  <label for="setup">{{ _("Buttons for") }}</label><select id="setup"></select><span class="inuse" id="inuse"></span>
+</div>
 
 <div class="layout">
   <div class="card click">
@@ -52,7 +64,7 @@ summary { cursor: pointer; color: var(--muted); font-weight: 500; }
     <p class="sub">{{ _("Choose a button on the drawing, or press it on the Click: while this window is in front, the buttons only select.") }}</p>
     <div class="row"><label for="single">{{ _("Single click") }}</label><select id="single"></select></div>
     <div class="row"><label for="double">{{ _("Double click") }}</label><select id="double"></select></div>
-    <div class="row"><label for="long">{{ _("Press and hold") }}</label><select id="long"></select></div>
+    <div class="row" id="long-row"><label for="long">{{ _("Press and hold") }}</label><select id="long"></select></div>
     <div class="hint" id="hint"></div>
     <div class="footer"><span></span><span class="saved" id="saved">{{ _("Saved") }}</span></div>
   </div>
@@ -69,8 +81,6 @@ summary { cursor: pointer; color: var(--muted); font-weight: 500; }
       <span>{{ _("Also use the left Click") }}</span><input type="checkbox" data-key="use_left_side">
       <span></span><span></span>
       <span class="note">{{ _("Unless Zwift has unlocked it, the left Click stops sending buttons about a minute after it starts, so the app restarts it every minute or so: each restart pauses it for about 4 seconds, and its battery runs down faster than the right one's.") }}</span>
-      <span></span><span></span>
-      <span class="note">{{ _("If you haven't changed the buttons, they switch by themselves to the suitable ones (with both Clicks: gears on + and −, steering on the arrows). Connecting the left Click takes effect from the next launch.") }}</span>
       <div class="actions"><button id="open-file">{{ _("Open configuration file") }}</button></div>
     </div>
   </details>
@@ -85,6 +95,8 @@ const T = {
   hintDouble: {{ _("With double click, the single click fires after a short delay.")|tojson }},
   hintLong: {{ _("With long press, the click fires when you release.")|tojson }},
   chip: {{ _("{click} {status}")|tojson }},
+  inUse: {{ _("in use now")|tojson }},
+  lastUsed: {{ _("last used")|tojson }},
 };
 
 document.getElementById("pucks").innerHTML = ["left", "right"].map(side =>
@@ -92,6 +104,7 @@ document.getElementById("pucks").innerHTML = ["left", "right"].map(side =>
 
 let state = null;
 let selected = "plus";
+let setup = null;  // the set of buttons shown and changed: the one in use when the window opens, then your choice
 
 function optionsHtml(current, { allowHeld, extra }) {
   let html = `<option value="none">${T.nothing}</option>`;
@@ -113,7 +126,7 @@ function optionsHtml(current, { allowHeld, extra }) {
 }
 
 function renderButton() {
-  const b = state.buttons[selected];
+  const b = state.setups[setup][selected];
   document.getElementById("title").textContent = fmt(T.button, { label: state.labels[selected] });
   const single = document.getElementById("single");
   const double = document.getElementById("double");
@@ -138,10 +151,33 @@ function renderButton() {
   document.querySelectorAll(".btn").forEach(el => el.classList.toggle("selected", el.dataset.name === selected));
 }
 
+// Which drawings to show: the Clicks of the chosen setup (its buttons are the ones you are changing).
+function renderDevices() {
+  document.getElementById("left-puck").hidden = setup !== "both";
+  // The selected button must be one on screen (closest() only reads attributes: no layout every second).
+  const visible = [...document.querySelectorAll(".btn")].filter(el => !el.closest("[hidden]"));
+  if (visible.length && !visible.some(el => el.dataset.name === selected)) { selected = visible[0].dataset.name; renderButton(); }
+}
+
+// "in use now" only while a device of that setup is connected; otherwise it is just the last one used.
+function renderInUse() {
+  const s = state.status;
+  document.getElementById("inuse").textContent = s.setup !== setup ? "" : s.setup_live ? T.inUse : T.lastUsed;
+}
+
+function renderSetup() {
+  const select = document.getElementById("setup");
+  select.innerHTML = Object.entries(state.setup_names).map(([id, name]) => `<option value="${id}">${name}</option>`).join("");
+  select.value = setup;
+  renderInUse();
+}
+
 function renderStatus() {
-  const s = state.status;  // the Clicks' status comes as a code (see STATUS_TEXT)
-  const clicks = [...(s.click_left != null ? [["left", s.click_left]] : []), ["right", s.click]];
-  document.getElementById("chips").innerHTML = clicks.map(([side, st]) => {
+  const s = state.status;  // the devices' status comes as a code (see STATUS_TEXT)
+  renderDevices();
+  renderInUse();
+  const devices = [...(s.click_left ? [["left", s.click_left]] : []), ["right", s.click]];
+  document.getElementById("chips").innerHTML = devices.map(([side, st]) => {
     const battery = s.batteries[side] != null ? batteryHtml(s.batteries[side]) : "";
     const text = fmt(T.chip, { click: CLICK_NAMES[side], status: STATUS_TEXT[st] ?? st });
     return `<span class="chip ${st === "connected" ? "ok" : "off"}">${text}${battery}</span>`;
@@ -153,13 +189,12 @@ function renderGeneral() {
     const v = state.general[el.dataset.key];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v;
   });
-  document.getElementById("left-puck").hidden = !state.general.use_left_side;
-  if (!state.general.use_left_side && !(selected in { plus: 1, y: 1, z: 1, a: 1, b: 1 })) selected = "plus";
 }
 
 window.c2wUpdate = (newState) => {
   state = newState;
-  renderGeneral(); renderButton(); renderStatus();
+  if (!setup || !(setup in state.setups)) setup = state.status.setup in state.setups ? state.status.setup : Object.keys(state.setups)[0];
+  renderSetup(); renderGeneral(); renderButton(); renderStatus();
   requestAnimationFrame(reportHeight);
 };
 
@@ -167,6 +202,7 @@ window.c2wStatus = (status) => {
   if (!state) return;
   state.status = status;
   renderStatus();
+  requestAnimationFrame(reportHeight);
 };
 
 window.c2wPressed = (name, pressed, select) => {
@@ -187,8 +223,13 @@ document.querySelectorAll(".btn").forEach(el => el.addEventListener("click", () 
 }));
 for (const field of ["single", "double", "long"]) {
   document.getElementById(field).addEventListener("change", e =>
-    send({ type: "button", name: selected, field, value: e.target.value }));
+    send({ type: "button", setup, name: selected, field, value: e.target.value }));
 }
+document.getElementById("setup").addEventListener("change", e => {
+  setup = e.target.value;
+  renderDevices(); renderButton(); renderStatus();
+  requestAnimationFrame(reportHeight);
+});
 document.querySelectorAll("[data-key]").forEach(el => el.addEventListener("change", () => {
   const value = el.type === "checkbox" ? el.checked : Number(el.value);
   send({ type: "general", key: el.dataset.key, value });

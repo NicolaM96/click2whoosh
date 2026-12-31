@@ -14,7 +14,7 @@ labels: bug
 2.
 
 **Versions**
-- Click2Whoosh (menu header, e.g. 1.1 (2026-11-11)):
+- Click2Whoosh (menu header, e.g. 1.2 (2026-12-31)):
 - macOS:
 - MyWhoosh:
 - Click v2 firmware (Zwift Companion, or the "firmware …" line in the log):

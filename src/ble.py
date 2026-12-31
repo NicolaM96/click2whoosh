@@ -15,7 +15,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Callable
+from typing import Awaitable, Callable
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
@@ -29,7 +29,6 @@ logging.getLogger("bleak.backends.corebluetooth.PeripheralDelegate").addFilter(
     lambda record: "didUpdateNotificationStateForCharacteristic" not in record.getMessage())
 
 ZWIFT_MANUFACTURER_ID = 0x094A
-RIDE_SERVICE_UUID = "0000fc82-0000-1000-8000-00805f9b34fb"
 BATTERY_LEVEL_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
 FIRMWARE_UUID = "00002a26-0000-1000-8000-00805f9b34fb"
 # The firmware everything was tested with: an update may change the protocol.
@@ -86,6 +85,12 @@ BUTTON_MASKS = {name: mask for name, (_, mask) in BUTTONS.items()}
 ALL_RELEASED = 0xFFFFFFFF
 # Fallback if a firmware stopped accepting the "wake" sequence: restart before the minute is up.
 RESET_AFTER_S = 55
+WAKE_LASTS_S = 900  # how long one "wake" sequence surely keeps the Click on (944 s measured)
+WAKE_RETRY_S = 1
+# A Click that switches itself off about a minute after connecting, although the sequence was sent without
+# errors, is ignoring it (its writes have no reply to check). Twice in a row: from then on it is restarted.
+IGNORED_WAKE_WINDOW_S = (40, 90)
+IGNORED_WAKE_LIMIT = 2
 # Prefix of the status message lock_state() reads: hoisted so the hex parsing is not redone on every message.
 _LOCK_PREFIX = bytes.fromhex("ff 05 00 ea 05")
 
@@ -148,6 +153,21 @@ def click_side(adv: AdvertisementData) -> int | None:
     return None
 
 
+async def find_device(match: Callable[[AdvertisementData], bool], timeout: float) -> BLEDevice | None:
+    """The first device whose advertisement satisfies match, or None after timeout seconds."""
+    found: asyncio.Future[BLEDevice] = asyncio.get_running_loop().create_future()
+
+    def on_detect(device: BLEDevice, adv: AdvertisementData) -> None:
+        if match(adv) and not found.done():
+            found.set_result(device)
+
+    async with BleakScanner(on_detect):
+        try:
+            return await asyncio.wait_for(found, timeout)
+        except asyncio.TimeoutError:
+            return None
+
+
 @dataclass
 class ClickEvents:
     """Callbacks called by the connection. All optional."""
@@ -172,6 +192,25 @@ BLUETOOTH_PROBLEMS = {
 }
 
 
+async def guarded_attempt(name: str, events: ClickEvents, run_once: Callable[[], Awaitable[bool]]) -> bool | None:
+    """One search/connection attempt of a device, with Bluetooth problems and BLE errors turned into a
+    status and a log line. Returns whether it connected, or None after a Bluetooth problem (it has
+    already waited: the Mac's Bluetooth is off or not allowed, so trying again at once is pointless)."""
+    try:
+        return await run_once()
+    except asyncio.CancelledError:
+        raise
+    except BleakBluetoothNotAvailableError as e:
+        problem = BLUETOOTH_PROBLEMS.get(e.reason, STATUS_BLUETOOTH_UNAVAILABLE)
+        log.warning("[%s] %s", name, problem)
+        events.on_status(name, problem)
+        await asyncio.sleep(5)
+        return None
+    except Exception as e:  # BLE on macOS fails in many different ways
+        log.warning("[%s] error: %s", name, e)
+        return False
+
+
 @dataclass
 class ClickSide:
     """One Click v2 (right or left): searches for it, connects and reconnects by itself."""
@@ -194,6 +233,9 @@ class ClickSide:
     # After power_off() the restarted Click shows up for a few seconds: we don't search for it
     # until it has really fallen asleep, otherwise we would reconnect for nothing.
     rest_until: float = 0.0
+    connected_at: float = 0.0  # when the current (or last) connection started
+    woken: bool = False  # the wake sequence was sent without errors on this connection
+    ignored_wakes: int = 0  # connections in a row that ended as if the sequence had not been sent
 
     @property
     def name(self) -> str:
@@ -205,17 +247,7 @@ class ClickSide:
         return frozenset(SIDE_BUTTONS[self.side])
 
     async def find(self, timeout: float = 10.0) -> BLEDevice | None:
-        found: asyncio.Future[BLEDevice] = asyncio.get_running_loop().create_future()
-
-        def on_detect(device: BLEDevice, adv: AdvertisementData) -> None:
-            if click_side(adv) == self.side and not found.done():
-                found.set_result(device)
-
-        async with BleakScanner(on_detect):
-            try:
-                return await asyncio.wait_for(found, timeout)
-            except asyncio.TimeoutError:
-                return None
+        return await find_device(lambda adv: click_side(adv) == self.side, timeout)
 
     def handle(self, data: bytes) -> None:
         self.last_message = time.monotonic()
@@ -269,7 +301,8 @@ class ClickSide:
 
         "wake": _keep_awake_wake()'s sequence keeps it on for ~15 minutes and is renewed every
         keepalive_interval seconds, without disconnecting it.
-        "reset": _keep_awake_reset(), the fallback for a firmware that did not accept the sequence.
+        "reset": _keep_awake_reset(), for the left Click (its lock) and as the fallback for a
+        firmware that refuses the sequence or ignores it (see note_connection_end).
         """
         if self.keepalive == "wake":
             await self._keep_awake_wake(client)
@@ -281,7 +314,7 @@ class ClickSide:
         control = client.services.get_characteristic(WAKE_CONTROL_UUID)
         if wake is None or control is None:
             log.warning("[%s] wake characteristics not found: using the reset instead", self.name)
-            self.keepalive, self.keepalive_interval = "reset", RESET_AFTER_S
+            self.use_reset()
             return await self._keep_awake_reset(client)
         # Just connected: if there is no need to keep it awake now, we still wait until
         # just before the minute is up, because a pressed button (e.g. for music) may change things.
@@ -294,8 +327,15 @@ class ClickSide:
                 return
             await asyncio.sleep(2)
             waited += 2
+        awake_until = 0.0  # until when the last good sequence keeps it on
         while True:
-            await self.wake_sequence(client, wake, control)
+            if await self._try_wake(client, wake, control):
+                self.woken = True
+                awake_until = time.monotonic() + WAKE_LASTS_S
+            elif time.monotonic() + self.keepalive_interval >= awake_until:
+                # It would switch off before the next attempt. Only for this connection: the next one tries again.
+                log.warning("[%s] wake sequence not accepted: restarting the Click instead", self.name)
+                return await self._keep_awake_reset(client, RESET_AFTER_S)
             # Between one cycle and the next we check often whether it is still needed (e.g. MyWhoosh closed).
             waited = 0.0
             while waited < self.keepalive_interval:
@@ -306,11 +346,47 @@ class ClickSide:
                     await self.power_off("no need to keep it awake")
                     return
 
-    async def _keep_awake_reset(self, client: BleakClient) -> None:
+    async def _try_wake(self, client: BleakClient, wake, control) -> bool:
+        """The wake sequence, tried twice. False if it failed both times with the Click still connected."""
+        for attempt in range(2):
+            try:
+                await self.wake_sequence(client, wake, control)
+                return True
+            except Exception:  # already logged by wake_sequence
+                if not client.is_connected:
+                    raise
+                if attempt == 0:
+                    await asyncio.sleep(WAKE_RETRY_S)
+        return False
+
+    def use_reset(self) -> None:
+        """From now on (until the app restarts) this Click is kept on by restarting it."""
+        self.keepalive, self.keepalive_interval = "reset", RESET_AFTER_S
+
+    def note_connection_end(self) -> None:
+        """Notices a Click that ignores the wake sequence: it goes away about a minute after connecting,
+        without us having restarted it or switched it off."""
+        now = time.monotonic()
+        if self.keepalive != "wake" or not self.woken or self.just_reset or now < self.rest_until:
+            return
+        shortest, longest = IGNORED_WAKE_WINDOW_S
+        lasted = now - self.connected_at
+        if lasted > longest:
+            self.ignored_wakes = 0  # the sequence works
+        elif lasted >= shortest:
+            self.ignored_wakes += 1
+            log.info("[%s] switched off %.0f s after connecting despite the wake sequence (firmware %s)",
+                     self.name, lasted, self.firmware or "?")
+            if self.ignored_wakes >= IGNORED_WAKE_LIMIT:
+                log.warning("[%s] the wake sequence has no effect: from now on the Click is restarted every minute", self.name)
+                self.use_reset()
+
+    async def _keep_awake_reset(self, client: BleakClient, interval: float | None = None) -> None:
         """Restarted before the minute is up (3-4 s during which buttons do not arrive); after a
-        restart buttons do not postpone the switch-off, so it is done within keepalive_interval
-        seconds of connecting, choosing if possible a moment with no buttons pressed."""
-        connected_at = time.monotonic()
+        restart buttons do not postpone the switch-off, so it is done within interval (normally
+        keepalive_interval) seconds of connecting, choosing if possible a moment with no buttons pressed."""
+        interval = interval or self.keepalive_interval
+        connected_at = self.connected_at or time.monotonic()
         # Each restart uses battery: we do it as late as possible, anticipating it by at most
         # quiet_window seconds so it doesn't happen while buttons are being pressed.
         quiet_window = 6
@@ -318,10 +394,10 @@ class ClickSide:
             await asyncio.sleep(0.5)
             now = time.monotonic()
             age, idle = now - connected_at, now - self.last_message
-            if age >= self.keepalive_interval or self.locked:
+            if age >= interval or self.locked:
                 # self.locked: the Click says it stopped sending buttons (about 51 s after starting)
                 break
-            if age >= self.keepalive_interval - quiet_window and idle >= 2 and not self.pressed:
+            if age >= interval - quiet_window and idle >= 2 and not self.pressed:
                 break
         if not self.events.keep_awake_allowed():
             await self.power_off("no need to keep it awake")
@@ -354,7 +430,9 @@ class ClickSide:
                 # BikeControl re-enables notifications on every cycle; bleak doesn't allow it if they are
                 # already active, so we ask CoreBluetooth directly.
                 delegate = getattr(getattr(client, "_backend", None), "_delegate", None)
-                if delegate is not None:
+                if delegate is None:  # a bleak version other than the pinned one (requirements.txt)
+                    log.warning("[%s] bleak internals changed: notifications not re-enabled", self.name)
+                else:
                     delegate.peripheral.setNotifyValue_forCharacteristic_(True, characteristic.obj)
             await asyncio.sleep(0.1)
             step = "writing 01"
@@ -422,11 +500,12 @@ class ClickSide:
         loop = asyncio.get_running_loop()
         client = BleakClient(device, disconnected_callback=lambda _: loop.call_soon_threadsafe(disconnected.set))
         self.seen_opcodes.clear()
-        self.locked = False
+        self.locked = self.woken = False
         self.messages, self.summary_at = 0, 0.0
         log.info("[%s] connecting to %s", self.name, device.name or device.address)
         async with client:
             self.client = client
+            self.connected_at = time.monotonic()
             await client.start_notify(ASYNC_CHAR_UUID, lambda _, d: self.handle(bytes(d)))
             await client.start_notify(SYNC_TX_CHAR_UUID, lambda _, d: self.handle(bytes(d)))
             if self.keepalive == "wake":
@@ -457,6 +536,7 @@ class ClickSide:
             finally:
                 if keepalive:
                     keepalive.cancel()
+                self.note_connection_end()
         log.info("[%s] disconnected", self.name)
 
     def _log_keepalive_error(self, task: asyncio.Task) -> None:
@@ -468,20 +548,10 @@ class ClickSide:
             if time.monotonic() < self.rest_until:
                 await asyncio.sleep(2)
                 continue
-            connected = False
-            try:
-                connected = await self.run_once()
-            except asyncio.CancelledError:
-                raise
-            except BleakBluetoothNotAvailableError as e:
+            connected = await guarded_attempt(self.name, self.events, self.run_once)
+            if connected is None:  # a Bluetooth problem: nothing to reconnect to
                 self.just_reset = False
-                problem = BLUETOOTH_PROBLEMS.get(e.reason, STATUS_BLUETOOTH_UNAVAILABLE)
-                log.warning("[%s] %s", self.name, problem)
-                self.events.on_status(self.name, problem)
-                await asyncio.sleep(5)
                 continue
-            except Exception as e:  # BLE on macOS fails in many different ways
-                log.warning("[%s] error: %s", self.name, e)
             if connected and not self.just_reset:
                 self.events.on_status(self.name, STATUS_DISCONNECTED)
             await asyncio.sleep(0.2 if self.just_reset else 1)

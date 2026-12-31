@@ -14,8 +14,11 @@ Zwift Click v2 (left + right) ──BLE──▶ ble.py ──▶ app.Dispatcher
 | File (in `src/`) | Role |
 |---|---|
 | `ble.py` | Bluetooth (bleak): scan, connect, decode buttons, keep the Click awake. |
+| `setups.py` | One set of buttons for the right Click alone and one for both: the defaults, the one that fits the Clicks connected, and how they are stored in `config.toml`. |
+| `updates.py` | "Check for Updates": asks GitHub's public API for the latest release. |
+| `config_io.py`, `i18n.py`, `icons.py`, `login.py` | Reading and writing `config.toml`, translations (gettext), menu bar icons, launch at login. |
 | `obc.py` | OpenBikeControl: TCP server (port 36867+) and Bonjour announcement via the system `NSNetService`. |
-| `actions.py` | What a button can do: OpenBikeControl commands (with keyboard fallback), keys, media keys, screenshot; default button sets |
+| `actions.py` | What a button can do: OpenBikeControl commands (with keyboard fallback), keys, media keys, screenshot |
 | `app.py` | Menu bar app (rumps): config, `Dispatcher` (click / double click / long press / repeat), `ClickBridge` (asyncio thread, keep-awake policy), menu, sleep/wake handling |
 | `settings.py`, `onboarding.py` + `.html` | Settings and welcome windows: HTML pages in a native `WKWebView` (`webwindow.py`), sharing `common.html` |
 | `tests/test_logic.py` | Unit tests for decoding, actions, dispatcher and keep-awake logic (no hardware needed) |
@@ -52,7 +55,8 @@ traffic do not prevent it.
 - A "wake" sequence (observed in BikeControl's Bluetooth traffic) keeps it on for about **944 s** on
   the same connection: re-enable notifications on `…0100` and `…0102`, then write `01` to `…0102`
   (reply `01 f0 00`), an 18-byte message to `…0100` (reply `00`), and `03` to `…0102` (reply `12 00…`).
-  Click2Whoosh renews it every 5 minutes. It keeps both Clicks connected without the Zwift app, but
+  Click2Whoosh renews it every 5 minutes, through an internal part of `bleak`: that is why
+  `requirements.txt` pins its version. It keeps both Clicks connected without the Zwift app, but
   only the right one keeps sending buttons (see the next point).
 - **The left Click locks.** Unless Zwift has unlocked it (riding in Zwift in the last ~24 h), it stops
   sending buttons about **51 s** after it starts, although it stays connected and the wake sequence
@@ -65,8 +69,10 @@ traffic do not prevent it.
 - `RESET` (opcode `0x18`) cancels the remaining time: the Click turns off about a minute later.
   `POWER_OFF` (`0x0F`) is answered with NOT_SUPPORTED. The app uses `RESET` when you quit, when the Mac
   sleeps, and when the Click is no longer needed (MyWhoosh closed and no recent button presses).
-- Fallback if a firmware refuses the sequence: reset the Click just before the minute is up
-  (loses buttons for 3–4 s each time).
+- Fallbacks for the right Click, in case another firmware behaves differently. If the sequence gives an
+  error it is tried once more, then the Click is reset just before the minute is up (3–4 s without buttons).
+  If the sequence is sent without errors but the Click still goes away 40–90 s after connecting, twice in a
+  row, the app concludes it is being ignored and restarts the Click every minute until the app is reopened.
 
 ## MyWhoosh
 

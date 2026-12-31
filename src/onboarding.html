@@ -9,8 +9,8 @@
 body { padding: 22px 26px 18px; }
 .page { min-height: 410px; display: none; flex-direction: column; }
 .page.on { display: flex; }
-h1 { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
-.lead { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+h1 { margin: 0 0 6px; }
+.lead { color: var(--muted); margin: 0 0 16px; font-size: 13.5px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 b { font-weight: 600; }
@@ -18,16 +18,15 @@ b { font-weight: 600; }
 /* rows with a status: permissions, summary */
 .rows { display: grid; gap: 10px; }
 .row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
-.icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 16px;
-  background: var(--accent-bg); }
+.icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--field); color: var(--text); }
 .row .what b { display: block; }
 .row .what span { color: var(--muted); font-size: 12px; }
-.tag { padding: 3px 10px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.tag { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .tag.ok { color: var(--ok); background: var(--ok-bg); }
 .tag.off { color: var(--off); background: var(--off-bg); }
 .tag.bad { color: var(--bad); background: var(--bad-bg); }
 .help { grid-column: 2 / -1; color: var(--muted); font-size: 12px; margin-top: -4px; }
-button.primary { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 5px 16px; }
 
 /* the Click drawing */
 .click-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; }
@@ -45,7 +44,8 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .keys { display: grid; gap: 8px; }
 .key { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
 .badge { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff;
-  font-weight: 600; font-size: 12px; background: #3a3a3c; }
+  font-weight: 600; font-size: 12px; background: #3a3a3c;
+  box-shadow: inset 0 0 0 .5px rgba(255,255,255,.15); }
 .badge.y { background: var(--key-y); } .badge.z { background: var(--key-z); }
 .badge.a { background: var(--key-a); } .badge.b { background: var(--key-b); }
 .key div span { color: var(--muted); font-size: 12px; display: block; }
@@ -57,8 +57,8 @@ dd { margin: 0; color: var(--muted); }
 /* bottom bar */
 .nav { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
 .dots { display: flex; gap: 6px; }
-.dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--off-bg); }
-.dots span.on { background: var(--accent); }
+.dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--field-line); }
+.dots span.on { width: 18px; border-radius: 3px; background: var(--accent); transition: width .2s; }
 .nav .buttons { display: flex; gap: 8px; }
 label.check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
 </style>
@@ -70,9 +70,9 @@ label.check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
   <h1>{{ _("Welcome to Click2Whoosh") }}</h1>
   <p class="lead">{{ _("With Click2Whoosh, the Zwift Click v2 controls MyWhoosh on your Mac: gears, steering and music, no subscription needed.") }}</p>
   <div class="card rows">
-    <div class="row"><div class="icon">🔐</div><div class="what"><b>{{ _("Permissions") }}</b><span>{{ _("Three macOS authorizations, one at a time.") }}</span></div><span></span></div>
-    <div class="row"><div class="icon">🎮</div><div class="what"><b>{{ _("Connections") }}</b><span>{{ _("The Click over Bluetooth, MyWhoosh over the network.") }}</span></div><span></span></div>
-    <div class="row"><div class="icon">💡</div><div class="what"><b>{{ _("How to use it") }}</b><span>{{ _("What the buttons do, the menu and the settings.") }}</span></div><span></span></div>
+    <div class="row"><div class="icon" data-icon="permissions"></div><div class="what"><b>{{ _("Permissions") }}</b><span>{{ _("Three macOS authorizations, one at a time.") }}</span></div><span></span></div>
+    <div class="row"><div class="icon" data-icon="connections"></div><div class="what"><b>{{ _("Connections") }}</b><span>{{ _("The Click over Bluetooth, MyWhoosh over the network.") }}</span></div><span></span></div>
+    <div class="row"><div class="icon" data-icon="howto"></div><div class="what"><b>{{ _("How to use it") }}</b><span>{{ _("What the buttons do, the menu and the settings.") }}</span></div><span></span></div>
   </div>
   <p class="muted small" style="margin-top:14px">{{ _("It takes a couple of minutes. You can review this guide any time from the cyclist icon in the menu bar: “Getting Started…”.") }}</p>
 </section>
@@ -81,16 +81,20 @@ label.check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
   <h1>{{ _("Permissions") }}</h1>
   <p class="lead">{{ _("Press “Allow” on each row: macOS opens its own window, answer “Allow” there too.") }}</p>
   <div class="card rows">
-    <div class="row" data-perm="bluetooth"><div class="icon">📶</div>
+    <div class="row" data-perm="bluetooth"><div class="icon" data-icon="bluetooth"></div>
       <div class="what"><b>{{ _("Bluetooth") }}</b><span>{{ _("To connect to the Click and read its buttons.") }}</span></div>
       <div class="action"></div>
       <div class="help"></div></div>
-    <div class="row" data-perm="network"><div class="icon">🌐</div>
+    <div class="row" data-perm="network"><div class="icon" data-icon="network"></div>
       <div class="what"><b>{{ _("Local Network") }}</b><span>{{ _("So MyWhoosh can find Click2Whoosh and receive gears and steering.") }}</span></div>
       <div class="action"></div>
       <div class="help"></div></div>
-    <div class="row" data-perm="accessibility"><div class="icon">⌨️</div>
+    <div class="row" data-perm="accessibility"><div class="icon" data-icon="keyboard"></div>
       <div class="what"><b>{{ _("Accessibility") }}</b><span>{{ _("For the music buttons and, if MyWhoosh is not connected over the network, to press its keys for you.") }}</span></div>
+      <div class="action"></div>
+      <div class="help"></div></div>
+    <div class="row" data-perm="screen_recording"><div class="icon" data-icon="screenshot"></div>
+      <div class="what"><b>{{ _("Screen Recording") }}</b><span>{{ _("Only for the screenshot button. Skip it if you don't use that button.") }}</span></div>
       <div class="action"></div>
       <div class="help"></div></div>
   </div>
@@ -99,7 +103,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
 <section class="page" data-page="click">
   <h1>{{ _("Connect the Click") }}</h1>
   <p class="lead" id="click-lead"></p>
-  <div class="card click-wrap">
+  <div class="card click-wrap" id="click-card">
     <div class="pucks" id="click-pucks"></div>
     <div>
       <div class="big" id="click-state"></div>
@@ -119,7 +123,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
       <li>{{ _("Choose <b>Click2Whoosh</b>. MyWhoosh asks whether to connect (“OpenBikeControl Instance Found”): press <b>YES</b>.") }}</li>
     </ol>
   </div>
-  <div class="card row" style="margin-top:12px"><div class="icon">🚴</div>
+  <div class="card row" style="margin-top:12px"><div class="icon" data-icon="cyclist"></div>
     <div class="what"><b>MyWhoosh</b><span id="mw-detail"></span></div><span class="tag" id="mw-tag"></span></div>
   <p class="muted small" style="margin-top:12px">{{ _("You can also do this later: Click2Whoosh keeps listening for as long as it is open.") }}</p>
 </section>
@@ -172,6 +176,7 @@ const T = {
   helpBluetoothOff: {{ _("The Mac's Bluetooth is off: turn it on from Control Center.")|tojson }},
   helpNetworkAsked: {{ _("Answer “Allow” in the macOS window. If you answered no: System Settings → Privacy & Security → Local Network → turn on Click2Whoosh.")|tojson }},
   helpAccessibilityAsked: {{ _("In System Settings, under Accessibility, turn on the Click2Whoosh switch (if it is not there, add it with +) and come back here. If it is already on but the checkmark stays gray, remove it with − and add it again.")|tojson }},
+  helpScreenRecordingAsked: {{ _("Answer “Allow” in the macOS window, then quit and reopen Click2Whoosh: Screen Recording only takes effect after a restart, so the checkmark stays gray until then.")|tojson }},
   pressBoth: {{ _("Press any button on each Click: it wakes up and connects within a few seconds.")|tojson }},
   pressOne: {{ _("Press any button on the Click: it wakes up and connects within a few seconds.")|tojson }},
   clicksConnected: {{ _("✓ Clicks connected")|tojson }}, clickConnected: {{ _("✓ Click connected")|tojson }},
@@ -221,6 +226,7 @@ const PERM_HELP = {
   bluetooth: { denied: T.helpBluetoothDenied, off: T.helpBluetoothOff },
   network: { asked: T.helpNetworkAsked },
   accessibility: { asked: T.helpAccessibilityAsked },
+  screen_recording: { asked: T.helpScreenRecordingAsked },
 };
 
 function permState(name) {
@@ -307,14 +313,14 @@ function renderMyWhoosh() {
 
 function renderSummary() {
   const items = [
-    ["📶", T.bluetooth, status.permissions.bluetooth === "ok"],
-    ["🌐", T.localNetwork, status.permissions.network === "ok"],
-    ["⌨️", T.accessibility, status.permissions.accessibility === "ok"],
-    ["🎮", "Click", clicksConnected()],
-    ["🚴", "MyWhoosh", status.mywhoosh],
+    ["bluetooth", T.bluetooth, status.permissions.bluetooth === "ok"],
+    ["network", T.localNetwork, status.permissions.network === "ok"],
+    ["keyboard", T.accessibility, status.permissions.accessibility === "ok"],
+    ["controller", "Click", clicksConnected()],
+    ["cyclist", "MyWhoosh", status.mywhoosh],
   ];
-  $("summary").innerHTML = items.map(([icon, name, ok]) =>
-    `<div class="row"><div class="icon">${icon}</div><div class="what"><b>${name}</b></div>
+  $("summary").innerHTML = items.map(([key, name, ok]) =>
+    `<div class="row"><div class="icon">${ICONS[key]}</div><div class="what"><b>${name}</b></div>
      <span class="tag ${ok ? "ok" : "off"}">${ok ? T.ready : T.todo}</span></div>`).join("");
   const missing = items.filter(i => !i[2]).length;
   $("done-lead").textContent = missing === 0 ? T.doneAll : T.doneSome;
@@ -323,9 +329,11 @@ function renderSummary() {
 function render() {
   if (!status) return;
   renderPermissions(); renderClick(); renderMyWhoosh(); renderSummary();
+  requestAnimationFrame(reportHeight);
 }
 
-window.c2wInit = (info) => {
+// The buttons of the setup in use (it changes when the other Click connects).
+function renderKeys(buttons) {
   const lower = s => s.charAt(0).toLowerCase() + s.slice(1);
   const key = b => {
     const more = [b.held && T.heldWhile,
@@ -334,11 +342,17 @@ window.c2wInit = (info) => {
     return `<div class="key"><span class="badge ${b.name}">${b.label}</span>
             <div><b>${b.single}</b>${more.map(m => `<span>${m}</span>`).join("")}</div></div>`;
   };
-  const sides = ["left", "right"].filter(side => info.buttons.some(b => b.side === side));
+  const sides = ["left", "right"].filter(side => buttons.some(b => b.side === side));
   const both = sides.length > 1;
   $("keys").innerHTML = sides.map(side =>
     `<div class="side${both ? " stacked" : ""}"><div>${puck(side, both ? 96 : 150)}${both ? `<div class="puck-label">${SIDE_NAMES[side]}</div>` : ""}</div>
-     <div class="keys">${info.buttons.filter(b => b.side === side).map(key).join("")}</div></div>`).join("");
+     <div class="keys">${buttons.filter(b => b.side === side).map(key).join("")}</div></div>`).join("");
+  requestAnimationFrame(reportHeight);
+}
+window.c2wButtons = renderKeys;
+
+window.c2wInit = (info) => {
+  renderKeys(info.buttons);
   $("login-row").hidden = !info.login_available;
   $("login").checked = info.login_enabled;
   requestAnimationFrame(reportHeight);

@@ -11,10 +11,10 @@ l'app Zwift. Un'app per la barra dei menu, scritta in Python.
 
 | Collegamento | Tasti |
 |---|---|
-| ![Collega il Click](docs/images/it/connect.png) | ![I tasti](docs/images/it/buttons.png) |
+| ![Collega il Click](docs/images/it/connect.png) | ![Tasti](docs/images/it/buttons.png) |
 
 ## Cosa fa
-- **Tutti e due i Click** (sinistro e destro), tenuti accesi senza l'app Zwift e fatti spegnere quando non servono, per non consumare la pila. Il sinistro richiede un rimedio: se Zwift non l'ha sbloccato, smette di mandare i tasti circa un minuto dopo l'avvio, quindi l'app lo riavvia ogni minuto circa. Ogni riavvio lo ferma per circa 4 secondi e la sua pila si consuma più in fretta di quella del destro (puoi spegnere il Click sinistro dalle Impostazioni).
+- **Tutti e due i Click** (sinistro e destro), tenuti accesi senza l'app Zwift e fatti spegnere quando non servono, per non consumare la pila. Di default è acceso solo il destro; il sinistro lo decidi tu (Impostazioni → Avanzate), perché richiede un rimedio: se Zwift non l'ha sbloccato, smette di mandare i tasti circa un minuto dopo l'avvio, quindi l'app lo riavvia ogni minuto circa. Ogni riavvio lo ferma per circa 4 secondi e la sua pila si consuma più in fretta di quella del destro.
 - **Marce e sterzo a MyWhoosh via rete** con [OpenBikeControl](https://github.com/OpenBikeControl/openbikecontrol-protocol): funzionano anche se MyWhoosh non è in primo piano. Se la rete manca, ripiegano sulla tastiera.
 - **Ogni tasto configurabile** con clic, doppio clic e pressione lunga: marce, sterzo, musica, volume, emote, interfaccia minimale di MyWhoosh, screenshot.
 - **Finestra di benvenuto** che fa dare i permessi uno alla volta e spiega tasti e menu; **Impostazioni** col disegno dei Click che si illumina quando premi un tasto.
@@ -22,19 +22,16 @@ l'app Zwift. Un'app per la barra dei menu, scritta in Python.
 
 L'interfaccia è in italiano e in inglese, secondo la lingua del Mac. Altre lingue sono benvenute: vedi [CONTRIBUTING.md](CONTRIBUTING.md#translations) (in inglese).
 
-## Tasti di default
-| Click | Tasto | Clic | Doppio clic | Tenuto premuto |
-|---|---|---|---|---|
-| Sinistro | − | marcia giù | | ripete |
-| Sinistro | ← / → | sterzo | | sterza finché tieni |
-| Sinistro | ↑ / ↓ | volume su / giù | | ripete |
-| Destro | + | marcia su | | ripete |
-| Destro | Y | play/pausa | brano successivo | brano precedente |
-| Destro | Z | interfaccia minimale di MyWhoosh | | |
-| Destro | A | emote "saluto" | | |
-| Destro | B | screenshot del Mac | | |
+## Tasti con uno o due Click
+I tasti dipendono da quali Click sono collegati, e l'app sceglie da sola il set giusto mentre pedali. Nelle Impostazioni, **Tasti per** ti fa scegliere uno dei due set e cambiarne i tasti: ognuno tiene i suoi.
 
-Col solo Click destro: **+** marcia su, **B** marcia giù, **Z/A** sterzo, **Y** musica.
+| Set | Quando | Default |
+|---|---|---|
+| Click destro | solo il Click destro | **+** marcia su, **B** marcia giù, **Z/A** sterzo, **Y** musica |
+| Due Click | tutti e due i Click | come in Zwift: **+/−** cambio, **←/→** sterzo, **↑/↓** volume, **Y** musica, **Z** interfaccia minimale, **A** emote "saluto", **B** screenshot |
+
+Di default si usa solo il Click destro: il sinistro richiede un rimedio che consuma pila, quindi lo accendi tu da Impostazioni → Avanzate → Usa anche il Click sinistro. Ogni tasto può fare una cosa con un clic, un'altra con un doppio clic e un'altra ancora se lo tieni premuto.
+
 
 **Bivi**: in MyWhoosh si sceglie Track A/B solo col mouse; né il Click né la tastiera possono farlo (provato).
 

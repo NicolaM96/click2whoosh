@@ -1,7 +1,8 @@
-bleak
+bleak==3.0.2
 pyobjc-framework-Cocoa
 pyobjc-framework-Quartz
 pyobjc-framework-WebKit
 rumps
 pyobjc-framework-UserNotifications
 jinja2
+certifi

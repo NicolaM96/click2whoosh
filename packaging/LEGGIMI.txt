@@ -36,5 +36,5 @@ SE QUALCOSA NON VA
 - Registro di cosa succede: menu della bicicletta → Apri registro.
 - Il Click sinistro si ferma per circa 4 secondi ogni minuto circa e la sua pila si consuma più in
   fretta di quella del destro: se Zwift non l'ha sbloccato, smette di mandare i tasti un minuto dopo
-  l'avvio, quindi l'app lo riavvia. Puoi spegnerlo da Impostazioni → Avanzate → Usa anche il Click sinistro.
+  l'avvio, quindi l'app lo riavvia. È spento di default: puoi accenderlo da Impostazioni → Avanzate → Usa anche il Click sinistro.
 - Non aggiornare il firmware del Click: potrebbe cambiare il protocollo.

@@ -4,6 +4,7 @@
 #   "obc:shift_up"     command sent to MyWhoosh over the network (OpenBikeControl): shift_up, shift_down,
 #                      steer_left, steer_right. MyWhoosh ignores the protocol's other commands.
 #                      If MyWhoosh is not connected over the network, gears and steering use the keyboard.
+#   "obc:shift_up*4"   the same command several times in a row (2 to 5): a big jump, like changing chainring
 #   "key:k"            presses and releases a key (only with MyWhoosh in front)
 #   "hold:a"           holds the key down for as long as you hold the button
 #   "media:playpause"  also: next, previous, volup, voldown
@@ -17,30 +18,27 @@ long_press_ms = 600          # a press longer than this counts as a "long press"
 double_press_ms = 300        # two clicks within this time are a "double click"
 battery_warning = 20         # warn when the battery drops below this percentage
 shift_sound = true           # sound on every shift: "Tink" up, "Pop" down (the Click v2 does not vibrate)
-use_left_side = true         # false to use the right Click only
-repeat_buttons = ["plus", "minus", "nav_up", "nav_down"]  # holding them repeats the action
+use_left_side = false        # true to use the left Click too (it needs a restart every minute and drains its battery faster)
+welcome_done = false         # the welcome window opens at launch until you finish it (the app sets this to true)
 
-# Single click. Right Click: plus, a, b, y, z. Left Click: minus, nav_up, nav_down, nav_left, nav_right.
-# With use_left_side = false the defaults are: plus shift up, b shift down, z/a steer, y music.
-# When you change the option in Settings, the buttons switch to the other set by themselves, if you haven't changed them.
-[buttons]
-plus = "obc:shift_up"        # shift up
-minus = "obc:shift_down"     # shift down
-nav_left = "obc:steer_left"  # steer left (while held)
-nav_right = "obc:steer_right"  # steer right
-nav_up = "media:volup"       # volume up
-nav_down = "media:voldown"   # volume down
-y = "media:playpause"        # play/pause music
-z = "key:u"                  # MyWhoosh minimal interface
-a = "key:2"                  # MyWhoosh emote 2 (wave)
-b = "screenshot"             # Mac screenshot, saved on the Desktop
-
-# Long press (optional): the normal action fires on release.
-# Don't use it on shift buttons (they would get slower) or steering buttons.
-[long_press]
-y = "media:previous"         # previous track
-
-# Double click (optional): the single click on that button waits double_press_ms to see if a second one comes.
-# Same advice: not on shift and steering buttons.
-[double_press]
-y = "media:next"             # next track
+# The buttons depend on which Clicks are connected: there is one set of buttons for each combination,
+# chosen by itself while you ride and changeable in Settings ("Buttons for"):
+#   right = the right Click, both = both Clicks.
+# A set that was never changed is not written here: it has its defaults (see the README). Once you change
+# a button in Settings, that set is written in full, for example:
+#
+# [setups.right]
+# repeat_buttons = ["plus", "b", "minus"]   # holding them repeats the action
+#
+# [setups.right.buttons]                    # single click
+# plus = "obc:shift_up"
+# b = "obc:shift_down"
+#
+# [setups.right.long_press]                 # long press (optional): the normal action fires on release
+# y = "media:previous"
+#
+# [setups.right.double_press]               # double click (optional): the single click waits double_press_ms
+# y = "media:next"
+#
+# Button names: right Click plus, a, b, y, z; left Click minus, nav_up, nav_down, nav_left, nav_right.
+# Don't use long press or double click on shift and steering buttons.
